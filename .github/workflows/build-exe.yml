@@ -1,0 +1,17 @@
+name: Build PcbScan.exe
+on:
+  workflow_dispatch:
+  push:
+    paths: ["pcb-processing/**", ".github/workflows/build-exe.yml"]
+jobs:
+  win:
+    runs-on: windows-latest
+    defaults: {run: {working-directory: pcb-processing}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --onefile --name PcbScan PcbScan.py
+      - uses: actions/upload-artifact@v4
+        with: {name: PcbScan-windows, path: pcb-processing/dist/PcbScan.exe}
