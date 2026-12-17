@@ -184,7 +184,7 @@ def write_obj(path, verts, faces, col):
         for t in faces + 1: f.write(f"f {t[0]} {t[1]} {t[2]}\n")
 
 
-def run(images, outdir, log=print, hmax=120.0, fine=0.5):
+def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None):
     """images: list of (name, jpeg bytes). Writes mesh files + report.json to outdir."""
     os.makedirs(outdir, exist_ok=True)
     log("Reading photos…"); ims = load_images(images, log)
@@ -200,6 +200,7 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5):
     fb = (max(lo[0], WORK[0]), max(lo[1], WORK[1]), min(hi[0], WORK[2]), min(hi[1], WORK[3])); fh = min(hmax, hi[2])
     log(f"Fine carve at {fine} mm…"); vol, org, P, keep = carve(cams, masks, fb, fine, fh)
     vol = keep_largest(vol)
+    if ctx is not None: ctx.update(cams=cams, vol=vol, org=org, step=fine)
     log("Building mesh…"); verts, faces = mesh_from(vol, org, fine)
     log("Colouring…"); col = colours(cams, verts, faces)
     write_stl(os.path.join(outdir, "model.stl"), verts, faces); write_ply(os.path.join(outdir, "model.ply"), verts, faces, col); write_obj(os.path.join(outdir, "model.obj"), verts, faces, col)

@@ -20,7 +20,7 @@ const id=(await (await fetch('/run',{method:'POST',body:fd})).json()).id;
 for(;;){const j=await (await fetch('/s/'+id)).json();t.textContent=j.done?'Finished. Drop another scan to redo.':'Working... (a few minutes)';
  let h='<pre>'+j.log.join('\\n')+'</pre>';
  if(j.error)h+='<p class=w>'+j.error+'</p>';
- if(j.rep){const q=j.rep;h='<div class=big>'+q.bbox_x_mm+' x '+q.bbox_y_mm+' x '+q.height_mm+' mm</div><p>width x length x height from '+q.photos_used+' photos, volume '+q.volume_cm3+' cm3</p><p class=w>'+q.caveats.join('<br>')+'</p><img src="/f/'+id+'/mask_example.jpg"><p><a href="/f/'+id+'/result.zip">Download 3D model (STL, OBJ, PLY) + report</a></p>'+h}
+ if(j.rep){const q=j.rep;h='<div class=big>'+q.bbox_x_mm+' x '+q.bbox_y_mm+' x '+q.height_mm+' mm</div><p>quick model (width x length x height) from '+q.photos_used+' photos, volume '+q.volume_cm3+' cm3</p><p class=w>'+q.caveats.join('<br>')+'</p>'+(q.detailed_height_mm?'<p class=big>Detailed: '+q.detailed_bbox_x_mm+' x '+q.detailed_bbox_y_mm+' x '+q.detailed_height_mm+' mm</p><p>(files model_detailed.*)</p>':'')+'<img src="/f/'+id+'/mask_example.jpg"><p><a href="/f/'+id+'/result.zip">Download 3D model (STL, OBJ, PLY) + report</a></p>'+h}
  r.innerHTML=h;if(j.done)break;await new Promise(x=>setTimeout(x,1500))}}
 </script>"""
 
@@ -29,8 +29,14 @@ def work(jid, items):
     j = JOBS[jid]
     try:
         from . import recon
-        rep = recon.run(recon.read_input(items), os.path.join(WORK, jid, "out"), log=lambda m: j["log"].append(m))
-        j["rep"] = rep
+        out = os.path.join(WORK, jid, "out"); log = lambda m: j["log"].append(m); ctx = {}
+        rep = recon.run(recon.read_input(items), out, log=log, ctx=ctx)
+        j["rep"] = rep; log("Quick model ready. Building the detailed model with COLMAP (needs an NVIDIA GPU)…")
+        try:
+            from . import dense
+            rep.update(dense.run_dense(ctx["cams"], ctx, out, log)); json.dump(rep, open(os.path.join(out, "report.json"), "w"), indent=1); log("Detailed model ready.")
+        except Exception as e:
+            log("Detailed model skipped: " + str(e)[:500]); rep["detailed_error"] = str(e)[:500]
     except Exception as e:
         j["error"] = f"{type(e).__name__}: {e}"; j["log"].append(traceback.format_exc()[-600:])
     j["done"] = True

@@ -1,0 +1,173 @@
+"""Detailed model: COLMAP dense stereo with the known (marker-derived, millimetre) camera poses -> fused points -> Poisson mesh.
+No structure-from-motion: poses come from the marker sheet, so the result is metric by construction.
+Needs an NVIDIA GPU (COLMAP patch_match_stereo is CUDA). Falls back to the hull model if anything fails."""
+import os, sys, shutil, subprocess, urllib.request, zipfile, json
+import numpy as np, cv2
+from . import recon
+
+COLMAP_URL = "https://github.com/colmap/colmap/releases/download/4.2.1/colmap-x64-windows-cuda.zip"
+
+
+def find_colmap():
+    cands = [os.environ.get("SCAN3D_COLMAP", "")]
+    here = os.path.dirname(os.path.abspath(sys.argv[0])) if sys.argv and sys.argv[0] else os.getcwd()
+    base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Scan3D", "colmap")
+    for root in (os.path.join(here, "colmap"), base):
+        for dp, _, fn in os.walk(root):
+            for n in fn:
+                if n.lower() in ("colmap.exe", "colmap"): cands.append(os.path.join(dp, n))
+    cands.append(shutil.which("colmap") or "")
+    for c in cands:
+        if c and os.path.isfile(c): return c
+    return None
+
+
+def download_colmap(log):
+    base = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Scan3D"); os.makedirs(base, exist_ok=True)
+    zp = os.path.join(base, "colmap.zip"); log("Downloading COLMAP (about 400 MB, once only)…")
+    req = urllib.request.Request(COLMAP_URL, headers={"User-Agent": "scan3d"})
+    with urllib.request.urlopen(req) as r, open(zp, "wb") as f:
+        tot = int(r.headers.get("Content-Length", 0)); got = 0; nxt = 0
+        while True:
+            b = r.read(1 << 20)
+            if not b: break
+            f.write(b); got += len(b)
+            if got >= nxt: log(f"  downloaded {got >> 20} of {tot >> 20} MB"); nxt += 50 << 20
+    log("Unpacking COLMAP…"); zipfile.ZipFile(zp).extractall(os.path.join(base, "colmap")); os.remove(zp)
+    c = find_colmap()
+    if not c: raise RuntimeError("COLMAP download did not contain colmap.exe")
+    return c
+
+
+def sh(colmap, args, log, cwd=None):
+    log("  colmap " + " ".join(args[:1]))
+    p = subprocess.run([colmap] + args, cwd=cwd, capture_output=True, text=True, errors="replace")
+    if p.returncode != 0:
+        tail = (p.stdout + p.stderr)[-700:]; raise RuntimeError(f"colmap {args[0]} failed:\n{tail}")
+    return p.stdout
+
+
+def quat(R):
+    """Hamilton quaternion (w,x,y,z) of rotation matrix R (world -> camera)."""
+    t = np.trace(R)
+    if t > 0: s = np.sqrt(t + 1) * 2; q = [s / 4, (R[2, 1] - R[1, 2]) / s, (R[0, 2] - R[2, 0]) / s, (R[1, 0] - R[0, 1]) / s]
+    else:
+        i = int(np.argmax(np.diag(R))); j, k = (i + 1) % 3, (i + 2) % 3
+        s = np.sqrt(R[i, i] - R[j, j] - R[k, k] + 1) * 2; q = [0, 0, 0, 0]; q[0] = (R[k, j] - R[j, k]) / s; q[1 + i] = s / 4
+        q[1 + j] = (R[j, i] + R[i, j]) / s; q[1 + k] = (R[k, i] + R[i, k]) / s
+    q = np.array(q); return q / np.linalg.norm(q)
+
+
+def write_workspace(cams, root, log):
+    """Undistort photos, write COLMAP text model with known poses (empty points3D)."""
+    img_dir = os.path.join(root, "images"); sp = os.path.join(root, "sparse_manual"); os.makedirs(img_dir, exist_ok=True); os.makedirs(sp, exist_ok=True)
+    h, w = cams[0]["im"].shape[:2]; K = cams[0]["K"]; dist = cams[0]["dist"]
+    Kn, _ = cv2.getOptimalNewCameraMatrix(K, dist, (w, h), 0, (w, h))
+    m1, m2 = cv2.initUndistortRectifyMap(K, dist, None, Kn, (w, h), cv2.CV_16SC2)
+    with open(os.path.join(sp, "cameras.txt"), "w") as f:
+        f.write(f"1 PINHOLE {w} {h} {Kn[0,0]:.6f} {Kn[1,1]:.6f} {Kn[0,2]+.5:.6f} {Kn[1,2]+.5:.6f}\n")
+    open(os.path.join(sp, "points3D.txt"), "w").close()
+    with open(os.path.join(sp, "images.txt"), "w") as f:
+        for i, c in enumerate(cams):
+            name = f"img_{i:03d}.jpg"; c["file"] = name
+            cv2.imwrite(os.path.join(img_dir, name), cv2.remap(c["im"], m1, m2, cv2.INTER_LINEAR), [cv2.IMWRITE_JPEG_QUALITY, 97])
+            q = quat(c["R"]); t = c["t"]
+            f.write(f"{i+1} {q[0]:.9f} {q[1]:.9f} {q[2]:.9f} {q[3]:.9f} {t[0]:.6f} {t[1]:.6f} {t[2]:.6f} 1 {name}\n\n")
+    return Kn
+
+
+def neighbours(cams, k=8):
+    D = np.array([(c["C"] - recon_obj()) / np.linalg.norm(c["C"] - recon_obj()) for c in cams]); G = D @ D.T; out = []
+    for i in range(len(cams)):
+        o = np.argsort(-G[i]); out.append([int(j) for j in o if j != i][:k])
+    return out
+
+
+def recon_obj(): return np.array([105.0, 137.5, 0.0])
+
+
+def read_ply(path):
+    with open(path, "rb") as f:
+        hdr = []
+        while True:
+            l = f.readline().decode("latin1").strip(); hdr.append(l)
+            if l == "end_header": break
+        body = f.read()
+    nv = nf = 0; props = []; fl = None; cur = None
+    for l in hdr:
+        s = l.split()
+        if s[:2] == ["element", "vertex"]: nv = int(s[2]); cur = "v"
+        elif s[:2] == ["element", "face"]: nf = int(s[2]); cur = "f"
+        elif s[0] == "property" and cur == "v": props.append((s[2], {"float": "<f4", "double": "<f8", "uchar": "u1", "uint8": "u1", "int": "<i4", "float32": "<f4"}[s[1]]))
+        elif s[0] == "property" and cur == "f": fl = s
+    vd = np.dtype(props); V = np.frombuffer(body, vd, nv); off = nv * vd.itemsize; F = None
+    if nf and fl:
+        ct = {"uchar": "u1", "uint8": "u1"}[fl[2]]; it = {"int": "<i4", "uint": "<u4", "int32": "<i4", "uint32": "<u4"}[fl[3]]
+        fd = np.dtype([("n", ct), ("i", it, 3)]); F = np.frombuffer(body, fd, nf, off)["i"].astype(np.int64)
+    return V, F
+
+
+def write_ply_points(path, V):
+    n = len(V); has_n = "nx" in V.dtype.names; has_c = "red" in V.dtype.names
+    props = "property float x\nproperty float y\nproperty float z\n" + ("property float nx\nproperty float ny\nproperty float nz\n" if has_n else "") + ("property uchar red\nproperty uchar green\nproperty uchar blue\n" if has_c else "")
+    dt = [("x", "<f4"), ("y", "<f4"), ("z", "<f4")] + ([("nx", "<f4"), ("ny", "<f4"), ("nz", "<f4")] if has_n else []) + ([("red", "u1"), ("green", "u1"), ("blue", "u1")] if has_c else [])
+    A = np.zeros(n, np.dtype(dt))
+    for k in A.dtype.names: A[k] = V[k]
+    with open(path, "wb") as f:
+        f.write(f"ply\nformat binary_little_endian 1.0\nelement vertex {n}\n{props}end_header\n".encode()); f.write(A.tobytes())
+
+
+def crop_to_hull(V, ctx):
+    """Keep fused points that lie in the (dilated) visual hull. Hull is in 'up' coords (x,y,h); points are in sheet frame (z=-h)."""
+    from scipy import ndimage as ndi
+    vol, org, step = ctx["vol"], ctx["org"], ctx["step"]
+    big = ndi.binary_dilation(vol, iterations=max(1, int(round(3.0 / step))))
+    x, y, h = V["x"].astype(np.float64), V["y"].astype(np.float64), -V["z"].astype(np.float64)
+    ix = np.floor((x - org[0]) / step).astype(int); iy = np.floor((y - org[1]) / step).astype(int); iz = np.floor(h / step).astype(int)
+    ok = (ix >= 0) & (ix < big.shape[0]) & (iy >= 0) & (iy < big.shape[1]) & (iz >= 0) & (iz < big.shape[2])
+    keep = np.zeros(len(V), bool); keep[ok] = big[ix[ok], iy[ok], iz[ok]]
+    return V[keep]
+
+
+def run_dense(cams, ctx, outdir, log, work=None):
+    colmap = find_colmap()
+    if not colmap:
+        if sys.platform != "win32": raise RuntimeError("COLMAP not found (set SCAN3D_COLMAP to colmap executable).")
+        colmap = download_colmap(log)
+    log(f"Using COLMAP: {colmap}")
+    root = work or os.path.join(outdir, "colmap_work"); shutil.rmtree(root, ignore_errors=True); os.makedirs(root)
+    write_workspace(cams, root, log)
+    dense = os.path.join(root, "dense")
+    sh(colmap, ["image_undistorter", "--image_path", "images", "--input_path", "sparse_manual", "--output_path", "dense", "--output_type", "COLMAP"], log, cwd=root)
+    nb = neighbours(cams)
+    with open(os.path.join(dense, "stereo", "patch-match.cfg"), "w") as f:
+        for c, n in zip(cams, nb): f.write(c["file"] + "\n" + ", ".join(cams[j]["file"] for j in n) + "\n")
+    dmin = max(20.0, min(c["dist"] for c in cams) - 140); dmax = max(c["dist"] for c in cams) + 140
+    log("Dense stereo on the GPU (the slow step, roughly 10 to 40 minutes)…")
+    sh(colmap, ["patch_match_stereo", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--PatchMatchStereo.geom_consistency", "true",
+                "--PatchMatchStereo.depth_min", f"{dmin:.1f}", "--PatchMatchStereo.depth_max", f"{dmax:.1f}", "--PatchMatchStereo.max_image_size", "2000",
+                "--PatchMatchStereo.window_radius", "9", "--PatchMatchStereo.filter_min_ncc", "0.1", "--PatchMatchStereo.cache_size", "6"], log, cwd=root)
+    log("Fusing depth maps…")
+    sh(colmap, ["stereo_fusion", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--input_type", "geometric", "--output_path", "dense/fused.ply",
+                "--StereoFusion.min_num_pixels", "2"], log, cwd=root)
+    V, _ = read_ply(os.path.join(dense, "fused.ply")); log(f"  {len(V)} fused points")
+    V = crop_to_hull(V, ctx); log(f"  {len(V)} points on the object")
+    if len(V) < 5000: raise RuntimeError("Too few dense points on the object (photos too blurry or object too smooth/shiny).")
+    write_ply_points(os.path.join(dense, "crop.ply"), V)
+    log("Meshing…")
+    sh(colmap, ["poisson_mesher", "--input_path", "dense/crop.ply", "--output_path", "dense/mesh.ply", "--PoissonMeshing.depth", "10", "--PoissonMeshing.trim", "6"], log, cwd=root)
+    M, F = read_ply(os.path.join(dense, "mesh.ply"))
+    verts = np.stack([M["x"], M["y"], -M["z"]], 1).astype(np.float64)       # to (x, y, up)
+    # drop anything that is not close to the dilated hull (Poisson balloons into empty space) and below the paper
+    from scipy import ndimage as ndi
+    big = ndi.binary_dilation(ctx["vol"], iterations=max(1, int(round(2.0 / ctx["step"]))))
+    ix = np.floor((verts[:, 0] - ctx["org"][0]) / ctx["step"]).astype(int); iy = np.floor((verts[:, 1] - ctx["org"][1]) / ctx["step"]).astype(int); iz = np.floor(verts[:, 2] / ctx["step"]).astype(int)
+    inr = (ix >= 0) & (ix < big.shape[0]) & (iy >= 0) & (iy < big.shape[1]) & (iz >= 0) & (iz < big.shape[2]); ok = np.zeros(len(verts), bool); ok[inr] = big[ix[inr], iy[inr], iz[inr]]
+    ok &= verts[:, 2] > -0.3
+    fk = ok[F].all(1); F2 = F[fk]; remap = -np.ones(len(verts), np.int64); used = np.unique(F2); remap[used] = np.arange(len(used))
+    verts = verts[used]; F2 = remap[F2]; verts[:, 2] = np.maximum(verts[:, 2], 0)
+    col = recon.colours(cams, verts, F2)
+    recon.write_stl(os.path.join(outdir, "model_detailed.stl"), verts, F2); recon.write_ply(os.path.join(outdir, "model_detailed.ply"), verts, F2, col); recon.write_obj(os.path.join(outdir, "model_detailed.obj"), verts, F2, col)
+    ext = verts.max(0) - verts.min(0)
+    shutil.rmtree(os.path.join(root, "images"), ignore_errors=True); shutil.rmtree(os.path.join(dense, "images"), ignore_errors=True); shutil.rmtree(os.path.join(dense, "stereo"), ignore_errors=True)
+    return dict(detailed_bbox_x_mm=round(float(ext[0]), 2), detailed_bbox_y_mm=round(float(ext[1]), 2), detailed_height_mm=round(float(ext[2]), 2), detailed_triangles=int(len(F2)), dense_points=int(len(V)))
