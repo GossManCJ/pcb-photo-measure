@@ -8,7 +8,7 @@ from . import recon
 RINGS = [dict(lo=15, hi=35, n=12), dict(lo=35, hi=55, n=12), dict(lo=55, hi=75, n=8), dict(lo=75, hi=90, n=1)]
 CELLS = [dict(ri=ri, k=k, az=(k + .5) * 360 / r["n"] if r["n"] > 1 else 0, el=(r["lo"] + r["hi"]) / 2 if r["n"] > 1 else 90)
          for ri, r in enumerate(RINGS) for k in range(r["n"])]
-O = np.array([105.0, 137.5, 0.0])      # middle of the sheet, where the object sits
+def _O(): return recon.obj_centre()      # middle of the sheet, where the object sits
 SESSIONS = {}
 _det = None
 _det_lock = threading.Lock()
@@ -35,6 +35,8 @@ def find_tags(gray):
         for g in (gray, cv2.createCLAHE(3.0, (8, 8)).apply(gray)):
             c, ids, _ = detector().detectMarkers(g)
             if ids is not None:
+                want = recon.PREF["ring"] if ids.max() > 5 else "legacy"      # ring sheet has ids up to 29
+                if recon.SHEET["name"] != want: recon.use_sheet(want)
                 for q, i in zip(c, ids.ravel()):
                     if int(i) in recon.SHEET["tags"] and int(i) not in out: out[int(i)] = q.reshape(4, 2).astype(np.float32)
             if len(out) >= 4: break
@@ -68,7 +70,7 @@ def pose(tags, w, h, f_hint=None):
                 else: lo = a; best = sb if sb[0] < best[0] else best
     if not best: return None
     e, r, t, f = best
-    R, _ = cv2.Rodrigues(r); C = (-R.T @ t).ravel(); v = C - O; d = float(np.linalg.norm(v))
+    R, _ = cv2.Rodrigues(r); C = (-R.T @ t).ravel(); O = _O(); v = C - O; d = float(np.linalg.norm(v))
     if C[2] > 0: return None                                            # camera must be above the paper (z<0)
     az = math.degrees(math.atan2(v[1], v[0])) % 360; el = math.degrees(math.asin(min(1, abs(v[2]) / d)))
     cen = cv2.projectPoints(O.reshape(1, 3), r, t, np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.0]]), None)[0].ravel()

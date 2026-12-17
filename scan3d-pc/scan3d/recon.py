@@ -13,6 +13,7 @@ TL = {0: (20, 55), 1: (175, 55), 4: (20, 130), 5: (175, 130), 3: (20, 205), 2: (
 LEGACY_WORK = (12.0, 38.0, 198.0, 246.0)   # x0,y0,x1,y1: where the object may stand on the old 6-tag sheet (clear of title text)
 LEGACY_BARS = [(10, 86, 20, 194), (52, 246, 158, 254)]   # its printed 100 mm rulers
 SHEET = {}
+PREF = {"ring": "a4"}   # which ring sheet to assume when tag ids show the ring sheet (set from the PC page)
 
 
 def use_sheet(name):
@@ -246,8 +247,8 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None, sheet="auto")
     if sheet == "auto": sheet = {"a4": "a4", "a3": "a3", "legacy": "legacy"}.get(str(meta.get("sheet_id", "")).lower())
     if not sheet:
         ids = [i for _, im in ims[:6] for i in raw_ids(im)]
-        sheet = "a4" if ids and max(ids) > 5 else "legacy"
-        log("  marker sheet: " + ("30-tag ring sheet, assuming it was printed on A4 (choose A3 on the page if you printed A3)" if sheet == "a4" else "old 6-tag sheet"))
+        sheet = PREF["ring"] if ids and max(ids) > 5 else "legacy"
+        log("  marker sheet: " + ("30-tag ring sheet, assuming " + sheet.upper() + " (choose the other on the page if wrong)" if sheet != "legacy" else "old 6-tag sheet"))
     use_sheet(sheet)
     log(f"Finding the marker sheet in {len(ims)} photos…"); cams, rms = calibrate(ims, log)
     log("Separating object from paper…")

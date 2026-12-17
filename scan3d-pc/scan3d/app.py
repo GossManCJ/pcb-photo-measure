@@ -17,7 +17,7 @@ select{font:14px ui-monospace,Consolas,monospace;padding:10px;background:#fff;co
 <div id=d><div id=t><b style="font-size:22px">Drop the scan .zip from your phone here</b></div>
 <label class=b>Choose zip or photos<input id=f type=file multiple></label>
 <p>Detail: <select id=q><option value=fast>Fast (about 4 min, recommended)</option><option value=balanced>Balanced (about 17 min)</option><option value=best>Best (much slower)</option><option value=off>Quick model only (under 1 min)</option></select></p>
-<p>Sheet: <select id=sh><option value=auto>detect automatically</option><option value=a4>30-tag ring, printed on A4</option><option value=a3>30-tag ring, printed on A3</option><option value=legacy>old 6-tag sheet</option></select></p>
+<p>Sheet: <select id=sh onchange="fetch('/pref?sheet='+this.value)"><option value=auto>detect automatically</option><option value=a4>30-tag ring, printed on A4</option><option value=a3>30-tag ring, printed on A3</option><option value=legacy>old 6-tag sheet</option></select></p>
 <p class=m id=lan></p>
 <div id=lv style="border:1px solid #9fbac6;padding:12px;margin:12px 0;text-align:left;display:none"><b>Live scan: PC does the thinking, phone is just the camera</b>
 <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><img id=qr width=150 height=150 alt="">
@@ -106,6 +106,11 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body))); self.send_header("Cache-Control", "no-store"); self.send_header("Access-Control-Allow-Origin", "*"); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         p = self.path
+        if p.startswith("/pref?sheet="):
+            v = p.split("=")[-1]
+            if v in ("a4", "a3"):
+                from . import recon; recon.PREF["ring"] = v
+            return self._send(200, b"{}", "application/json")
         if p == "/info": return self._send(200, json.dumps({"url": lan_url(), "live": lan_url(True)}).encode(), "application/json")
         if p.startswith("/qr.svg"):
             try:
