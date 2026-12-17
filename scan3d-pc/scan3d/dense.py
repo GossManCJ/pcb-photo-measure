@@ -142,7 +142,7 @@ def run_dense(cams, ctx, outdir, log, work=None):
     nb = neighbours(cams)
     with open(os.path.join(dense, "stereo", "patch-match.cfg"), "w") as f:
         for c, n in zip(cams, nb): f.write(c["file"] + "\n" + ", ".join(cams[j]["file"] for j in n) + "\n")
-    dmin = max(20.0, min(c["dist"] for c in cams) - 140); dmax = max(c["dist"] for c in cams) + 140
+    dd = [float(np.linalg.norm(c["C"] - recon_obj())) for c in cams]; dmin = max(20.0, min(dd) - 140); dmax = max(dd) + 140
     log("Dense stereo on the GPU (the slow step, roughly 10 to 40 minutes)…")
     sh(colmap, ["patch_match_stereo", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--PatchMatchStereo.geom_consistency", "true",
                 "--PatchMatchStereo.depth_min", f"{dmin:.1f}", "--PatchMatchStereo.depth_max", f"{dmax:.1f}", "--PatchMatchStereo.max_image_size", "2000",
