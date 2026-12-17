@@ -244,7 +244,7 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None, sheet="auto")
             except Exception: pass
     images = [(n, d) for n, d in images if n != "poses.json"]
     log("Reading photos…"); ims = load_images(images, log)
-    if sheet == "auto": sheet = {"a4": "a4", "a3": "a3", "legacy": "legacy"}.get(str(meta.get("sheet_id", "")).lower())
+    if sheet == "auto": sheet = {"a4": "a4", "a3": "a3", "legacy": "legacy", "original": "legacy"}.get(str(meta.get("sheet_id", "")).lower())
     if not sheet:
         ids = [i for _, im in ims[:6] for i in raw_ids(im)]
         sheet = PREF["ring"] if ids and max(ids) > 5 else "legacy"
