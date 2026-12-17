@@ -65,6 +65,15 @@ function mountHoles(id,tv){const H=document.getElementById('holes');H.hidden=fal
 </script>"""
 
 
+class QuietServer(ThreadingHTTPServer):
+    """Phones abort connections all the time (certificate warning, screen off): that is not an error worth a traceback."""
+    def handle_error(self, request, client_address):
+        import sys
+        e = sys.exc_info()[1]
+        if isinstance(e, (ConnectionError, ssl.SSLError, TimeoutError, BrokenPipeError)) or getattr(e, "winerror", None) in (10053, 10054, 10038): return
+        super().handle_error(request, client_address)
+
+
 def work(jid, items, mode, sheet="auto"):
     j = JOBS[jid]
     try:
@@ -200,12 +209,12 @@ def lan_url(live=False):
 
 
 def main():
-    s = ThreadingHTTPServer(("0.0.0.0", 8766), H); s.daemon_threads = True
+    s = QuietServer(("0.0.0.0", 8766), H); s.daemon_threads = True
     try:
         from .certs import make_cert
         cert, key = make_cert(WORK, lan_ip())
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert, key)
-        hs = ThreadingHTTPServer(("0.0.0.0", HTTPS_PORT), H); hs.daemon_threads = True; hs.socket = ctx.wrap_socket(hs.socket, server_side=True, do_handshake_on_connect=False)
+        hs = QuietServer(("0.0.0.0", HTTPS_PORT), H); hs.daemon_threads = True; hs.socket = ctx.wrap_socket(hs.socket, server_side=True, do_handshake_on_connect=False)
         threading.Thread(target=hs.serve_forever, daemon=True).start()
     except Exception as e:
         print("Live phone camera mode unavailable (HTTPS failed):", e)
