@@ -37,6 +37,7 @@ jobs:
         shell: bash
         run: python tests/exe_smoke.py dist/Scan3D.exe "${GITHUB_SHA::7}"
       - uses: actions/upload-artifact@v5
+        if: always()
         with: {name: Scan3D-windows, path: scan3d-pc/dist/Scan3D.exe}
       - name: Release notes
         if: github.ref == 'refs/heads/main'

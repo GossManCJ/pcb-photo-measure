@@ -86,7 +86,7 @@ function mountHoles(id,tv){const H=document.getElementById('holes');H.hidden=fal
 
 class QuietServer(ThreadingHTTPServer):
     """Phones abort connections all the time (certificate warning, screen off): that is not an error worth a traceback."""
-    allow_reuse_address = False      # on Windows SO_REUSEADDR lets a second copy bind a port that is already in use, so an old Scan3D kept answering
+    allow_reuse_address = sys.platform != "win32"      # on Windows SO_REUSEADDR lets a second copy bind a port that is already in use, so an old Scan3D kept answering
     def server_bind(self):
         if sys.platform == "win32":
             import socket; self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
@@ -269,15 +269,15 @@ def _listening_pids(port):
 def take_over(port):
     """Something already uses our port. If it is an older Scan3D, ask it to quit, and if it will not, end it. Returns True when it was an older Scan3D."""
     import urllib.request
-    old = False
+    old = False; sch = "https" if port == HTTPS_PORT else "http"; kw = {"context": ssl._create_unverified_context()} if sch == "https" else {}
     try:
-        info = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/version", timeout=2).read()); old = info.get("app") == "Scan3D"
+        info = json.loads(urllib.request.urlopen(f"{sch}://127.0.0.1:{port}/version", timeout=2, **kw).read()); old = info.get("app") == "Scan3D"
     except Exception:
-        try: old = b"<title>Scan3D" in urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2).read(4000)   # a version from before /version existed
+        try: old = b"<title>Scan3D" in urllib.request.urlopen(f"{sch}://127.0.0.1:{port}/", timeout=2, **kw).read(4000)   # a version from before /version existed
         except Exception: old = False
     if not old: return False
     print("An older Scan3D is still running. Replacing it...")
-    try: urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/shutdown", data=b"", method="POST"), timeout=2).read()
+    try: urllib.request.urlopen(urllib.request.Request(f"{sch}://127.0.0.1:{port}/shutdown", data=b"", method="POST"), timeout=2, **kw).read()
     except Exception: pass
     time.sleep(1.2)
     for pid in _listening_pids(port):
@@ -286,11 +286,11 @@ def take_over(port):
     return True
 
 
-def bind(port):
+def bind(port, fatal=True):
     for attempt in range(3):
         try: return QuietServer(("0.0.0.0", port), H)
         except OSError as e:
-            if attempt == 2 or not take_over(port): raise SystemExit(f"Port {port} is in use by another program ({e}). Close it and start Scan3D again.")
+            if attempt == 2 or not take_over(port): raise (SystemExit if fatal else OSError)(f"Port {port} is in use by another program ({e}). Close it and start Scan3D again.")
     return None
 
 
@@ -385,7 +385,7 @@ def main():
         from .certs import make_cert
         cert, key = make_cert(WORK, lan_ip())
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert, key)
-        hs = bind(HTTPS_PORT); hs.daemon_threads = True; hs.socket = ctx.wrap_socket(hs.socket, server_side=True, do_handshake_on_connect=False)
+        hs = bind(HTTPS_PORT, fatal=False); hs.daemon_threads = True; hs.socket = ctx.wrap_socket(hs.socket, server_side=True, do_handshake_on_connect=False)
         threading.Thread(target=hs.serve_forever, daemon=True).start()
     except Exception as e:
         print("Live phone camera mode unavailable (HTTPS failed):", e)
