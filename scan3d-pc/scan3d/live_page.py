@@ -40,6 +40,8 @@ const $=i=>document.getElementById(i),rad=d=>d*Math.PI/180;let SID=null,CFG=null
 const vid=$('vid'),ov=$('ov'),ox=ov.getContext('2d'),dm=$('dome'),dx=dm.getContext('2d');dm.width=dm.height=260;
 const say=(t,l)=>{$('msg').textContent=t;$('msg').dataset.l=l||''};
 async function api(path,body,ms){const c=new AbortController(),t=setTimeout(()=>c.abort(),ms||8000);try{const r=await fetch(path,{method:body?'POST':'GET',body,signal:c.signal});return await r.json()}finally{clearTimeout(t)}}
+async function renew(){const j=await api('/live/new');SID=j.id;CFG=j;st={covered:[],photos:0,total:CFG.cells.length};ui(Object.assign({model:{}},st));say('The PC was restarted, so this started a fresh scan. Photos from before are gone.','warn')}
+const stale=r=>r&&r.error&&/unknown session/.test(r.error);
 async function connect(){try{const j=await api('/live/new');SID=j.id;CFG=j;$('link').textContent='Connected to the PC.';$('go').disabled=false}catch(e){$('link').textContent='Cannot reach the PC. Is Scan3D running and the phone on the same Wi-Fi?'}}
 function drawDome(tg,covered){const S=dm.width,c=S/2,R=S/2-8,rr=el=>(90-el)/75*R;dx.clearRect(0,0,S,S);dx.fillStyle='#000a';dx.beginPath();dx.arc(c,c,R+6,0,7);dx.fill();
  CFG.cells.forEach((cl,i)=>{const r=CFG.rings[cl.ri],a0=r.n===1?0:cl.k*360/r.n,a1=r.n===1?360:(cl.k+1)*360/r.n,rIn=r.n===1?0:rr(r.hi),rOut=rr(r.lo);
@@ -61,13 +63,13 @@ function draw(res){const cw=ov.clientWidth,ch=ov.clientHeight,d=devicePixelRatio
  ox.lineWidth=3;ox.strokeStyle='#3ddc84';for(const q of res.tags||[]){ox.beginPath();q.forEach((p,i)=>{const a=M(p);i?ox.lineTo(...a):ox.moveTo(...a)});ox.closePath();ox.stroke()}}
 async function loop(){if(running)return;running=true;
  while(stream){try{if(!vid.videoWidth||shooting){await new Promise(r=>setTimeout(r,60));continue}
-  const t0=performance.now(),b=await grab(1280,.72),res=await api('/live/frame?s='+SID,b);rtt=performance.now()-t0;fails=0;if(res.error){say('PC: '+res.error,'bad');continue}
+  const t0=performance.now(),b=await grab(1280,.72),res=await api('/live/frame?s='+SID,b);rtt=performance.now()-t0;fails=0;if(stale(res)){await renew();continue}if(res.error){say('PC: '+res.error,'bad');continue}
   cur=res.cur||null;draw(res);ui(res);drawDome(res.target,res.covered);say(res.msg,res.level);
   if(auto&&res.capture)await shoot()}
  catch(e){if(++fails>=3){say('Lost the PC. Check Wi-Fi, or use on-phone mode (your photos so far are safe on the PC).','bad');await new Promise(r=>setTimeout(r,1500))}}}
  running=false}
 async function shoot(){if(shooting||!stream)return;shooting=true;try{flash();beep();const b=await still(),r=await api('/live/photo?s='+SID,b,60000);
- if(r.ok)say(r.near&&r.near>30?'Saved, but the gap to your nearest photo is '+Math.round(r.near)+'°. Take one in between.':'Saved '+r.photos+'.',r.near&&r.near>30?'warn':'ok');else say(r.why||r.error||'Not kept','bad');ui(r)}catch(e){say('Upload failed, try again.','bad')}finally{shooting=false}}
+ if(stale(r)){await renew();return}if(r.ok)say(r.near&&r.near>30?'Saved, but the gap to your nearest photo is '+Math.round(r.near)+'°. Take one in between.':'Saved '+r.photos+'.',r.near&&r.near>30?'warn':'ok');else say(r.why||r.error||'Not kept','bad');ui(r)}catch(e){say('Upload failed, try again.','bad')}finally{shooting=false}}
 async function camOpen(){try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}},audio:false})}
  catch(e){$('startmsg').textContent='Camera not available ('+(e.name||'blocked')+'). Allow the camera for this page in the browser settings, or use the photo option below.';fallback();return}
  vid.srcObject=stream;await vid.play();try{navigator.wakeLock.request('screen')}catch(e){}$('start').hidden=$('done_s').hidden=true;$('live').hidden=false;drawDome(-1,st.covered);loop()}
@@ -80,7 +82,7 @@ async function follow(job){clearInterval(poll);const tick=async()=>{try{const j=
    if(j.detailed_error){$('sum').textContent='The detailed model could not be built: '+j.detailed_error;}if(j.rep)$('sum').textContent=($('sum').textContent+' Size '+[j.rep.bbox_x_mm,j.rep.bbox_y_mm,j.rep.height_mm].join(' x ')+' mm').trim();clearInterval(poll)}else{b.className='bn run';b.textContent='PC is building your model...'}}catch(e){$('bn').textContent='Lost the PC. Check Wi-Fi.';$('bn').className='bn bad'}};
  tick();poll=setInterval(tick,1500)}
 $('done').onclick=async()=>{camClose();$('live').hidden=true;$('done_s').hidden=false;$('bn').className='bn run';$('bn').textContent='Sending to the PC...';
- const r=await api('/live/finish?s='+SID+'&mode=fast',null,20000);if(r.error){$('bn').className='bn bad';$('bn').textContent=r.error;return}$('sum').textContent=st.photos+' photos are on the PC.';follow(r.job)};
+ const r=await api('/live/finish?s='+SID+'&mode=fast',null,20000);if(stale(r)){$('bn').className='bn bad';$('bn').textContent='The PC was restarted and lost this scan. Start a new one.';return}if(r.error){$('bn').className='bn bad';$('bn').textContent=r.error;return}$('sum').textContent=st.photos+' photos are on the PC.';follow(r.job)};
 $('back').onclick=camOpen;
 function fallback(){$('fbk').hidden=false}
 let pn=0;$('pf').onchange=async e=>{const o=$('pfm');for(const f of e.target.files){o.textContent='Sending photo '+(++pn)+'...';try{const r=await api('/live/photo?s='+SID,f,90000);o.textContent=(r.ok?'Kept. ':'Not kept: '+(r.why||r.error)+' ')+(r.photos!=null?r.photos+' photos, '+r.covered.length+'/'+r.total+' angles.':'');if(r.photos>=5)$('pfin').hidden=false}catch(x){o.textContent='Could not reach the PC.'}}e.target.value=''};
