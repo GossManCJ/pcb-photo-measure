@@ -142,8 +142,8 @@ def crop_to_hull(V, ctx):
 MODES = {"fast": (1000, "false", 8, 5), "balanced": (1200, "true", 8, 7), "best": (2000, "true", 10, 9)}   # image size, geometric consistency, sources, window radius
 
 
-def run_dense(cams, ctx, outdir, log, work=None, mode="balanced"):
-    size, geom, nsrc, wr = MODES.get(mode, MODES["balanced"])
+def run_dense(cams, ctx, outdir, log, work=None, mode="fast"):
+    size, geom, nsrc, wr = MODES.get(mode, MODES["fast"])
     colmap = find_colmap()
     if not colmap:
         if sys.platform != "win32": raise RuntimeError("COLMAP not found (set SCAN3D_COLMAP to colmap executable).")
