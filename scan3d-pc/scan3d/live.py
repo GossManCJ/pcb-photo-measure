@@ -36,7 +36,7 @@ def find_tags(gray):
             c, ids, _ = detector().detectMarkers(g)
             if ids is not None:
                 for q, i in zip(c, ids.ravel()):
-                    if int(i) in recon.TL and int(i) not in out: out[int(i)] = q.reshape(4, 2).astype(np.float32)
+                    if int(i) in recon.SHEET["tags"] and int(i) not in out: out[int(i)] = q.reshape(4, 2).astype(np.float32)
             if len(out) >= 4: break
     return out
 
