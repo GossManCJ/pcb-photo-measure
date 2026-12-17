@@ -5,7 +5,11 @@ src = open(os.path.join(os.path.dirname(__file__), "synth_test.py")).read().spli
 exec(src)
 import webbrowser; webbrowser.open = lambda *a, **k: None
 from scan3d import app
-threading.Thread(target=app.main, daemon=True).start(); time.sleep(2)
+threading.Thread(target=app.main, daemon=True).start()
+for _ in range(60):          # wait until both ports answer instead of guessing a delay
+    try:
+        urllib.request.urlopen("http://127.0.0.1:8766/version", timeout=2).read(); import socket; socket.create_connection(("127.0.0.1", 8767), 2).close(); break
+    except Exception: time.sleep(0.5)
 ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
 def call(path, body=None, base="https://127.0.0.1:8767"):
     return json.loads(urllib.request.urlopen(urllib.request.Request(base + path, data=body, method="POST" if body is not None else "GET"), context=ctx, timeout=120).read())
