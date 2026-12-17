@@ -7,8 +7,10 @@ def ver():
 LOGS = []
 def run(tag):
     open(os.path.join(root, "scan3d", "buildinfo.py"), "w").write('VERSION = "%s"\nSHA = "%s"\n' % (tag, tag))
+    import glob
+    for f in glob.glob(os.path.join(root, "scan3d", "__pycache__", "buildinfo*")): os.remove(f)      # same-size file rewritten within a second would be served from a stale .pyc
     lf = open(os.path.join(root, "takeover_%s.log" % tag), "w"); LOGS.append(lf.name)
-    return subprocess.Popen([sys.executable, "-u", "-c", code], stdout=lf, stderr=subprocess.STDOUT, text=True)
+    return subprocess.Popen([sys.executable, "-u", "-c", code], stdout=lf, stderr=subprocess.STDOUT, text=True, env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
 try:
     a = run("old-1")
     for _ in range(60):
