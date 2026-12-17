@@ -1,0 +1,31 @@
+"""Smoke test of the BUILT Scan3D.exe: starts, reports the right build, serves pages, and a second copy replaces the first. Usage: exe_smoke.py path/to/Scan3D.exe EXPECTED_SHA"""
+import sys, os, time, json, ssl, subprocess, urllib.request
+exe, sha = sys.argv[1], sys.argv[2]
+env = dict(os.environ, SCAN3D_NO_BROWSER="1", SCAN3D_NO_INSTALL="1", NO_PROXY="127.0.0.1,localhost")
+get = lambda u, **k: urllib.request.urlopen(u, timeout=5, **k).read()
+ctx = ssl.create_default_context(); ctx.check_hostname = False; ctx.verify_mode = ssl.CERT_NONE
+def wait(pred, secs, what):
+    t = time.time()
+    while time.time() - t < secs:
+        try:
+            r = pred()
+            if r: return r
+        except Exception: pass
+        time.sleep(1)
+    raise SystemExit("FAIL: " + what)
+def ver(): return json.loads(get("http://127.0.0.1:8766/version"))
+a = subprocess.Popen([exe], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+v1 = wait(ver, 90, "exe did not start"); print("first:", v1)
+assert v1["sha"] == sha, ("wrong build", v1["sha"], sha)
+page = get("http://127.0.0.1:8766/"); assert b"Scan3D" in page and b"Drop the scan" in page
+r = urllib.request.urlopen("http://127.0.0.1:8766/", timeout=5); assert "no-store" in r.headers["Cache-Control"]
+assert b"Live 3D scan" in get("https://127.0.0.1:8767/live", context=ctx), "live page missing"
+assert json.loads(get("http://127.0.0.1:8766/live/ping?s=nope"))["known"] is False
+assert "available" in json.loads(get("http://127.0.0.1:8766/update/check"))
+s = json.loads(get("https://127.0.0.1:8767/live/new", context=ctx))["id"]
+assert json.loads(get("https://127.0.0.1:8767/live/ping?s=" + s, context=ctx))["known"] is True
+b = subprocess.Popen([exe], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+wait(lambda: a.poll() is not None, 40, "second copy did not replace the first")
+v2 = wait(lambda: (lambda x: x if x["boot"] != v1["boot"] else None)(ver()), 40, "second copy not serving"); print("second:", v2)
+assert json.loads(get("https://127.0.0.1:8767/live/ping?s=" + s, context=ctx))["known"] is False, "old phone session should be invalid after restart"
+b.kill(); print("EXE SMOKE OK")

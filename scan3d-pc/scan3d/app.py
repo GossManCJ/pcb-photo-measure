@@ -1,5 +1,5 @@
 """Double-click app: opens a page in your browser; drop the zip (or photos) from the phone scan, get a metric 3D model."""
-import io, json, os, subprocess, sys, tempfile, threading, time, traceback, webbrowser, zipfile
+import io, json, os, re, shutil, subprocess, sys, tempfile, threading, time, traceback, webbrowser, zipfile
 import email.parser, email.policy, ssl, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -29,16 +29,23 @@ details{text-align:left;margin:8px 0}details pre{white-space:pre-wrap}</style>
 <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><img id=qr width=150 height=150 alt="">
 <div class=m>Scan the code with the phone camera, or open <b id=lvu></b>.<br>First time only the phone warns about the certificate: tap <b>Advanced</b>, then <b>Proceed</b> (the PC made its own certificate; nothing leaves your Wi-Fi).<br><span id=lvs></span></div></div></div>
 <div id=prg></div><div id=v3w hidden><canvas id=v3 style="width:100%;height:300px;display:block;border:1px solid #9fbac6;touch-action:none"></canvas><p class=m>3D preview: drag to turn, scroll to zoom. It updates as the model improves.</p></div>
-<div id=r></div><p class=m id=ver style="font-size:12px"></p><div id=holes hidden></div></div>
+<div id=r></div><div id=upd class=bn hidden style="font-size:15px;font-weight:400;background:#fff6e0;border-color:#b86e00"></div><p class=m id=ver style="font-size:12px"></p><div id=holes hidden></div></div>
 <script>
 //VIEWER//
 let V3=null,v3ver='';function show3d(url,ver){if(ver===v3ver)return;v3ver=ver;document.getElementById('v3w').hidden=false;V3=V3||Viewer(document.getElementById('v3'));loadMesh(V3,url+'?v='+ver)}
-fetch('/version').then(x=>x.json()).then(j=>{document.getElementById('ver').textContent='Scan3D version '+j.version+' · started '+j.started;window.__ver=j.version;setInterval(async()=>{try{const k=await (await fetch('/version')).json();if(k.version!==window.__ver||k.boot!==j.boot){if(!window.__busy)location.reload();else document.getElementById('ver').innerHTML='<b>A newer Scan3D is running. Reload this page.</b>'}}catch(e){}},5000)});
+fetch('/version').then(x=>x.json()).then(j=>{const E=document.getElementById('ver');window.__ver=j.version;let bad=0;
+ const show=()=>{E.innerHTML='Scan3D version <b>'+j.version+'</b> · started '+j.started+' · <span id=hbd style="color:#2a8a4a">&#9679; live</span>'};show();
+ setInterval(async()=>{try{const k=await (await fetch('/version',{cache:'no-store'})).json();bad=0;if(k.version!==window.__ver||k.boot!==j.boot){if(!window.__busy)location.reload();else E.innerHTML='<b style="color:#c0392b">A newer Scan3D is running. Reload this page.</b>';return}
+  const h=document.getElementById('hbd');if(h){h.style.color='#2a8a4a';h.innerHTML='&#9679; live'}}catch(e){if(++bad>=2){const h=document.getElementById('hbd');if(h){h.style.color='#c0392b';h.innerHTML='&#9679; lost contact with Scan3D (was it closed?)'}}}},3000)});
+(async()=>{try{const u=await (await fetch('/update/check')).json(),E=document.getElementById('upd');if(u.available){E.hidden=false;E.innerHTML='<b>A newer Scan3D is available</b> ('+u.latest+', yours is '+u.cur+'). <button id=updb style="font:600 14px system-ui;padding:8px 14px;cursor:pointer">Update now (one click)</button> <span id=updm></span>';
+ document.getElementById('updb').onclick=async()=>{const m=document.getElementById('updm');m.textContent='Downloading...';const r=await (await fetch('/update/apply',{method:'POST'})).json();if(r.error){m.textContent=r.error;return}
+  for(let i=0;i<120;i++){await new Promise(x=>setTimeout(x,2000));try{const k=await (await fetch('/version',{cache:'no-store'})).json();if(k.boot!==window.__boot0&&window.__boot0){location.reload();return}m.textContent=r.msg||'Restarting...'}catch(e){m.textContent='Restarting...'}}}}}catch(e){}})();
+fetch('/version').then(x=>x.json()).then(j=>window.__boot0=j.boot);
 const f=document.getElementById('f'),d=document.getElementById('d'),r=document.getElementById('r'),t=document.getElementById('t'),q=document.getElementById('q');
 fetch('/info').then(x=>x.json()).then(j=>{if(!j.live)return;document.getElementById('lv').style.display='block';document.getElementById('lvu').textContent=j.live;
  document.getElementById('qr').src='/qr.svg?u='+encodeURIComponent(j.live);
- setInterval(async()=>{try{const s=await (await fetch('/live/state')).json(),o=document.getElementById('lvs');if(!s.sessions){o.textContent='Waiting for the phone...';return}
-  o.innerHTML='<b>Phone connected:</b> '+s.photos+' photos, '+s.covered+'/'+s.total+' angles.'+(s.size&&s.size[0]?' Model so far: <b>'+s.size.join(' x ')+' mm</b>':'')+(s.job?' Detailed model running below.':'')+(s.model==='building'?' (updating model...)':'');
+ setInterval(async()=>{try{const s=await (await fetch('/live/state')).json(),o=document.getElementById('lvs');if(!s.sessions){o.textContent=s.lastage!=null?'Phone disconnected (last seen '+Math.round(s.lastage)+' s ago). Waiting for it...':'Waiting for the phone...';return}
+  o.innerHTML='<b>Phone connected</b> <span style="color:#2a8a4a">&#9679; heartbeat '+Math.round(s.age)+' s</span>: '+s.photos+' photos, '+s.covered+'/'+s.total+' angles.'+(s.size&&s.size[0]?' Model so far: <b>'+s.size.join(' x ')+' mm</b>':'')+(s.job?' Detailed model running below.':'')+(s.model==='building'?' (updating model...)':'');
   if(s.job&&!window.__liveJob){window.__liveJob=1;follow(s.job)}if(s.ver&&!s.job)show3d('/mesh/live/'+s.sid,'L'+s.ver)}catch(e){}},1500)});
 fetch('/info').then(x=>x.json()).then(j=>{document.getElementById('lan').innerHTML=j.url?'Phone on the same Wi-Fi? Open <b>'+j.url+'</b> on it and choose the saved zip, no cable needed.':''});
 d.ondragover=e=>e.preventDefault();d.ondrop=e=>{e.preventDefault();go(e.dataTransfer.files)};f.onchange=()=>go(f.files);
@@ -47,7 +54,7 @@ const id=(await (await fetch('/run?mode='+q.value+'&sheet='+document.getElementB
 async function follow(id){window.__busy=1;
 for(;;){const j=await (await fetch('/s/'+id)).json();
  t.innerHTML=j.error?'<div class="bn bad">Something went wrong</div>':j.done&&(j.detailed_error||(j.rep&&j.rep.detailed_error))?'<div class="bn warn">Quick model ready. The detailed model could not be built (details below).<a class=dl href="/f/'+id+'/result.zip">Download the quick model</a></div>':j.done?'<div class="bn ok">Done. Your 3D model is ready.<a class=dl href="/f/'+id+'/result.zip">Download STL, OBJ, PLY and report</a></div>':'<div class="bn run">Working... you can leave this open</div>';
- document.getElementById('prg').innerHTML=progressHTML(j.view,j.done,j.error);if(j.mesh_ver)show3d('/mesh/'+id,j.mesh_ver);
+ document.getElementById('prg').innerHTML=progressHTML(j.view,j.done,j.error)+(!j.done&&j.idle>240?'<div class="bn warn" style="font-size:15px">No news from the worker for '+Math.round(j.idle/60)+' min. Heavy steps can be quiet, but if the GPU/COLMAP window is gone, close Scan3D and start again (your photos stay in the phone zip).</div>':'');if(j.mesh_ver)show3d('/mesh/'+id,j.mesh_ver);
  let h='<details'+(j.error||j.detailed_error?' open':'')+'><summary>Technical log</summary><pre>'+j.log.join('\\n')+'</pre></details>';
  if(j.error)h='<p class=w><b>'+j.error+'</b></p>'+h;if(j.rep&&j.rep.detailed_error)h='<p class=w><b>The detailed model could not be built, so the quick model is shown. '+j.rep.detailed_error+'</b></p>'+h;
  if(j.rep){const q=j.rep,u=(a,b,c)=>a+' x '+b+' x '+c+' mm';h='<p class=m>width x length x height</p><div class=big>'+u(q.bbox_x_mm,q.bbox_y_mm,q.height_mm)+'</div><p>quick model from '+q.photos_used+' photos, volume '+q.volume_cm3+' cm3</p>'
@@ -91,7 +98,7 @@ def work(jid, items, mode, sheet="auto"):
     try:
         from . import progress
         from . import recon
-        out = os.path.join(WORK, jid, "out"); t0 = time.time(); log = lambda m: (progress.on_log(j, m[1:]) if m.startswith("@") else (j["log"].append(f"[{int(time.time() - t0):4d}s] {m}"), progress.on_log(j, m.strip()))); ctx = {}
+        out = os.path.join(WORK, jid, "out"); t0 = time.time(); log = lambda m: (j.__setitem__("t_last", time.time()), progress.on_log(j, m[1:]) if m.startswith("@") else (j["log"].append(f"[{int(time.time() - t0):4d}s] {m}"), progress.on_log(j, m.strip()))); ctx = {}
         if mode == "off": log("Detailed model switched off.")
         rep = recon.run(recon.read_input(items), out, log=log, ctx=ctx, sheet=sheet); CTX[jid] = (ctx, out)
         j["rep"] = rep; log("Quick model ready.")
@@ -123,7 +130,7 @@ def _mesh_file(out):
 
 def start_job(items, mode, sheet="auto"):
     jid = str(int(time.time() * 1000)); os.makedirs(os.path.join(WORK, jid), exist_ok=True)
-    JOBS[jid] = {"log": ["Received " + str(len(items)) + " photo(s)"], "done": False}
+    JOBS[jid] = {"log": ["Received " + str(len(items)) + " photo(s)"], "done": False, "t_last": time.time()}
     from . import progress; progress.init(JOBS[jid], mode != "off")
     threading.Thread(target=work, args=(jid, items, mode if mode in ("fast", "balanced", "best", "off") else "fast", sheet), daemon=True).start()
     return jid
@@ -147,6 +154,7 @@ class H(BaseHTTPRequestHandler):
                 from . import recon; recon.PREF["ring"] = v
             return self._send(200, b"{}", "application/json")
         if p.split("?")[0] == "/version": return self._send(200, json.dumps(version_info()).encode(), "application/json")
+        if p.split("?")[0] == "/update/check": return self._send(200, json.dumps(update_state()).encode(), "application/json")
         if p == "/info": return self._send(200, json.dumps({"url": lan_url(), "live": lan_url(True)}).encode(), "application/json")
         if p.startswith("/qr.svg"):
             try:
@@ -162,16 +170,19 @@ class H(BaseHTTPRequestHandler):
             if route == "/live/new":
                 s = L.new_session(start_job, WORK); return self._send(200, json.dumps(dict(id=s.id, **L.config())).encode(), "application/json")
             if route == "/live/state":
-                ss = [s for s in L.SESSIONS.values() if time.time() - s.last_seen < 600]
-                if not ss: return self._send(200, b'{"sessions":0}', "application/json")
+                allss = list(L.SESSIONS.values()); ss = [s for s in allss if time.time() - s.last_seen < 20]
+                if not ss: return self._send(200, json.dumps(dict(sessions=0, lastage=(min(time.time() - s.last_seen for s in allss) if allss else None))).encode(), "application/json")
                 s = max(ss, key=lambda x: (x.model["job"] is not None, len(x.photos) > 0, x.last_seen)); b = s.state_brief(); m = b["model"]; ver = s.model.get("ver", 0); sid = s.id
-                return self._send(200, json.dumps(dict(sessions=len(ss), photos=b["photos"], covered=len(b["covered"]), total=b["total"], size=m["size"], model=m["state"], job=m["job"], ver=ver, sid=sid)).encode(), "application/json")
-            if route == "/live/ping": return self._send(200, b'{"ok":true}', "application/json")
+                return self._send(200, json.dumps(dict(sessions=len(ss), photos=b["photos"], covered=len(b["covered"]), total=b["total"], size=m["size"], model=m["state"], job=m["job"], ver=ver, sid=sid, age=time.time() - s.last_seen)).encode(), "application/json")
+            if route == "/live/ping":
+                sid = q.get("s", [""])[0]; s = L.SESSIONS.get(sid)
+                if s: s.last_seen = time.time()
+                return self._send(200, json.dumps(dict(ok=True, known=bool(s) if sid else True, **version_info())).encode(), "application/json")
             return self._send(404, b"", "text/plain")
         if p == "/": return self._send(200, PAGE.replace("//VIEWER//", __import__("scan3d.progress", fromlist=["x"]).VIEWER_JS if False else _viewer()).encode(), "text/html")
         if p.startswith("/s/") and p[3:] in JOBS:
             from . import progress; j = JOBS[p[3:]]; out = os.path.join(WORK, p[3:], "out"); mp = _mesh_file(out)
-            return self._send(200, json.dumps(dict(j, view=progress.view(j), mesh_ver=(os.path.basename(mp) + str(int(os.path.getmtime(mp)))) if mp else ""), default=float).encode(), "application/json")
+            return self._send(200, json.dumps(dict(j, idle=(0 if j.get("done") else time.time() - j.get("t_last", time.time())), view=progress.view(j), mesh_ver=(os.path.basename(mp) + str(int(os.path.getmtime(mp)))) if mp else ""), default=float).encode(), "application/json")
         if p.startswith("/mesh/"):
             from . import progress; parts = p.split("?")[0].split("/")[2:]
             try:
@@ -203,6 +214,9 @@ class H(BaseHTTPRequestHandler):
             if self.client_address[0] not in ("127.0.0.1", "::1", lan_ip()): return self._send(403, b"", "text/plain")
             self._send(200, b'{"bye":true}', "application/json"); threading.Timer(0.3, lambda: os._exit(0)).start(); return
         n = int(self.headers.get("Content-Length") or 0)
+        if self.path.split("?")[0] == "/update/apply":
+            if self.client_address[0] not in ("127.0.0.1", "::1", lan_ip()): return self._send(403, b"", "text/plain")
+            return self._send(200, json.dumps(apply_update()).encode(), "application/json")
         if self.path.startswith("/live/"):
             L = live_sessions(); q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); route = self.path.split("?")[0]; body = self.rfile.read(n)
             s = L.SESSIONS.get(q.get("s", [""])[0])
@@ -234,8 +248,8 @@ class H(BaseHTTPRequestHandler):
 
 
 def version_info():
-    from .buildinfo import VERSION
-    return {"app": "Scan3D", "version": VERSION, "started": time.strftime("%Y-%m-%d %H:%M", time.localtime(BOOT)), "boot": BOOT}
+    from .buildinfo import VERSION, SHA
+    return {"app": "Scan3D", "version": VERSION, "sha": SHA, "started": time.strftime("%Y-%m-%d %H:%M", time.localtime(BOOT)), "boot": BOOT}
 
 
 def _listening_pids(port):
@@ -275,6 +289,76 @@ def bind(port):
     return None
 
 
+REPO = "gossmancj/pcb-photo-measure"; UPD = {"at": 0, "res": {"available": False}, "busy": False}
+_NOWIN = 0x08000000
+
+
+def update_state(force=False):
+    """Ask GitHub which build the 'scan3d-latest' release holds (CI writes 'build:<sha7>' in its text). Cached 10 minutes."""
+    from .buildinfo import SHA
+    if not force and time.time() - UPD["at"] < 600: return UPD["res"]
+    UPD["at"] = time.time(); res = {"available": False, "cur": SHA}
+    try:
+        import urllib.request
+        r = json.loads(urllib.request.urlopen(urllib.request.Request(f"https://api.github.com/repos/{REPO}/releases/tags/scan3d-latest", headers={"User-Agent": "Scan3D"}), timeout=6).read())
+        m = re.search(r"build:([0-9a-f]{7})", r.get("body") or ""); url = next((a["browser_download_url"] for a in r.get("assets", []) if a["name"] == "Scan3D.exe"), "")
+        if m and url: res.update(latest=m.group(1), url=url, available=SHA != "dev" and m.group(1) != SHA and bool(getattr(sys, "frozen", False)))
+    except Exception as e: res["error"] = str(e)[:200]
+    UPD["res"] = res; return res
+
+
+def apply_update():
+    """Download the new exe next to this one, swap it in (a running exe can be renamed on Windows), start it. The new one takes the ports over."""
+    if not getattr(sys, "frozen", False): return {"error": "This is a developer run, not Scan3D.exe, so it cannot update itself."}
+    u = update_state(True)
+    if not u.get("available"): return {"error": "Already up to date."}
+    if UPD["busy"]: return {"msg": "Already updating..."}
+    UPD["busy"] = True
+    def job():
+        exe = os.path.abspath(sys.executable); new = exe + ".new"; old = exe + ".old"
+        try:
+            import urllib.request
+            with urllib.request.urlopen(urllib.request.Request(u["url"], headers={"User-Agent": "Scan3D"}), timeout=60) as r, open(new, "wb") as f: shutil.copyfileobj(r, f)
+            if os.path.getsize(new) < 5_000_000 or open(new, "rb").read(2) != b"MZ": raise RuntimeError("download looks wrong")
+            if os.path.exists(old): os.remove(old)
+            os.replace(exe, old); os.replace(new, exe)
+            subprocess.Popen([exe], cwd=os.path.dirname(exe), creationflags=0x10)    # new console window
+            time.sleep(1.0); os._exit(0)
+        except Exception as e:
+            UPD["busy"] = False; UPD["res"] = dict(UPD["res"], error="Update failed: " + str(e)[:150]); print("Update failed:", e)
+            try:
+                if os.path.exists(old) and not os.path.exists(exe): os.replace(old, exe)
+            except Exception: pass
+    threading.Thread(target=job, daemon=True).start()
+    return {"msg": "Downloading the new version, Scan3D will restart by itself..."}
+
+
+def ensure_installed():
+    """Scan3D.exe double-clicked from anywhere (Downloads...) installs itself to one place, makes Start-menu and Desktop shortcuts,
+    replaces whatever installed/running copy is there and starts that one. So there is only ever one Scan3D to run."""
+    if not getattr(sys, "frozen", False) or os.environ.get("SCAN3D_NO_INSTALL") or sys.platform != "win32": return
+    try:
+        dest_dir = os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "Scan3D"); dest = os.path.join(dest_dir, "Scan3D.exe"); me = os.path.abspath(sys.executable)
+        if os.path.normcase(me) == os.path.normcase(dest):
+            for x in (dest + ".old", dest + ".new"):
+                try: os.remove(x)
+                except OSError: pass
+            return
+        os.makedirs(dest_dir, exist_ok=True); print("Installing Scan3D to " + dest_dir + " ...")
+        for port in (8766, HTTPS_PORT): take_over(port)
+        if os.path.exists(dest):
+            try: os.replace(dest, dest + ".old")
+            except OSError: pass
+        shutil.copy2(me, dest)
+        ps = ("$s=New-Object -ComObject WScript.Shell;foreach($d in @([Environment]::GetFolderPath('Programs'),[Environment]::GetFolderPath('Desktop'))){$l=$s.CreateShortcut((Join-Path $d 'Scan3D.lnk'));"
+              "$l.TargetPath='%s';$l.WorkingDirectory='%s';$l.Save()}" % (dest, dest_dir))
+        subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, creationflags=_NOWIN, timeout=30)
+        subprocess.Popen([dest], cwd=dest_dir, creationflags=0x10)
+        print("Installed. Use the Scan3D shortcut on the Desktop or in the Start menu from now on. You can delete this downloaded copy."); time.sleep(2.5); os._exit(0)
+    except Exception as e:
+        print("Could not install (running from here instead):", e)
+
+
 def lan_ip():
     import socket
     try:
@@ -290,6 +374,7 @@ def lan_url(live=False):
 
 
 def main():
+    ensure_installed()
     s = bind(8766); s.daemon_threads = True
     try:
         from .certs import make_cert
@@ -299,7 +384,8 @@ def main():
         threading.Thread(target=hs.serve_forever, daemon=True).start()
     except Exception as e:
         print("Live phone camera mode unavailable (HTTPS failed):", e)
-    threading.Timer(0.8, lambda: webbrowser.open("http://127.0.0.1:8766")).start()
+    if not os.environ.get("SCAN3D_NO_BROWSER"): threading.Timer(0.8, lambda: webbrowser.open("http://127.0.0.1:8766")).start()
+    threading.Thread(target=update_state, daemon=True).start()
     print("Scan3D " + version_info()["version"] + " running at http://127.0.0.1:8766  (close this window to quit)"); print("From a phone on the same Wi-Fi: " + (lan_url() or "(no network found)"))
     print("Live scan with the phone camera: " + (lan_url(True) or "(no network found)"))
     s.serve_forever()

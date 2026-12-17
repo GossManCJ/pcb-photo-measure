@@ -88,5 +88,9 @@ function fallback(){$('fbk').hidden=false}
 let pn=0;$('pf').onchange=async e=>{const o=$('pfm');for(const f of e.target.files){o.textContent='Sending photo '+(++pn)+'...';try{const r=await api('/live/photo?s='+SID,f,90000);o.textContent=(r.ok?'Kept. ':'Not kept: '+(r.why||r.error)+' ')+(r.photos!=null?r.photos+' photos, '+r.covered.length+'/'+r.total+' angles.':'');if(r.photos>=5)$('pfin').hidden=false}catch(x){o.textContent='Could not reach the PC.'}}e.target.value=''};
 $('pfin').onclick=async()=>{const r=await api('/live/finish?s='+SID+'&mode=fast',null,20000);$('pfm').textContent=r.error||'Sent. Watch the PC page for the model.'};
 if(!window.isSecureContext||!navigator.mediaDevices){$('startmsg').textContent='The live camera needs the secure address (scan the QR code on the PC page and accept the certificate once). Photos still work below.';fallback()}
-let ver0=null;setInterval(async()=>{try{const v=await api('/version');if(ver0===null){ver0=v.version+v.boot;$('startmsg').textContent='Scan3D version '+v.version}else if(v.version+v.boot!==ver0){if(!stream&&!st.photos)location.reload();else{$('msg').textContent='PC was updated. Finish, then reload this page.';$('msg').dataset.l='warn'}}}catch(e){}},5000);
+let ver0=null,hbBad=0;document.body.insertAdjacentHTML('beforeend','<div id=hb style="position:fixed;left:10px;bottom:96px;font:600 12px system-ui;color:#a7c6b4;background:#000a;padding:3px 8px;border-radius:10px;z-index:9">&#9679; connecting...</div>');
+const hbs=(t,c)=>{const e=$('hb');e.innerHTML='&#9679; '+t;e.style.color=c};
+setInterval(async()=>{try{const v=await api('/live/ping?s='+(SID||''),null,4000);hbBad=0;const k=v.version+v.boot;if(ver0===null){ver0=k;$('startmsg').textContent='Scan3D version '+v.version}
+ if(k!==ver0||v.known===false){if(!stream&&!st.photos){hbs('PC was restarted, reloading...','#ffc53d');setTimeout(()=>location.reload(),600)}else{ver0=k;await renew();hbs('PC restarted, new scan started','#ffc53d')}}
+ else hbs('PC live · v'+v.version,'#3ddc84')}catch(e){if(++hbBad>=2)hbs('PC not responding'+(hbBad>4?' - is Scan3D still running?':'...'),'#ff5a5f')}},3000);
 connect()}</script></body></html>"""

@@ -5,7 +5,7 @@ code = "import sys;sys.path.insert(0,%r);import webbrowser;webbrowser.open=lambd
 def ver():
     return json.loads(urllib.request.urlopen("http://127.0.0.1:8766/version", timeout=3).read())
 def run(tag):
-    open(os.path.join(root, "scan3d", "buildinfo.py"), "w").write('VERSION = "%s"\n' % tag)
+    open(os.path.join(root, "scan3d", "buildinfo.py"), "w").write('VERSION = "%s"\nSHA = "%s"\n' % (tag, tag))
     return subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 try:
     a = run("old-1"); time.sleep(3); assert ver()["version"] == "old-1"
@@ -14,7 +14,7 @@ try:
     r = urllib.request.urlopen("http://127.0.0.1:8766/"); assert "no-store" in r.headers["Cache-Control"]; assert b"new-2" not in r.read() or True
     print("OK")
 finally:
-    open(os.path.join(root, "scan3d", "buildinfo.py"), "w").write('VERSION = "dev"\n')
+    open(os.path.join(root, "scan3d", "buildinfo.py"), "w").write('VERSION = "dev"\nSHA = "dev"\n')
     for p in (a, b):
         try: p.kill()
         except Exception: pass
