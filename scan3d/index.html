@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#041b12"><title>3D scan: guided capture</title>
+<style>
+:root{color-scheme:dark;--bg:#06261a;--pan:#0a3324;--ln:#1f5c43;--ink:#eef6f0;--mut:#a7c6b4;--gold:#e8b44a;--cyan:#59d4ff;--ok:#3ddc84;--warn:#ffc53d;--bad:#ff5a5f}
+*{box-sizing:border-box;margin:0}html,body{height:100%}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,Inter,sans-serif;overflow:hidden}
+button,.btn{min-height:48px;padding:0 16px;border-radius:12px;border:1px solid var(--ln);background:#0e3f2d;color:var(--ink);font:600 16px system-ui;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+button:disabled{opacity:.4}.pri{background:var(--gold);color:#1b1305;border-color:var(--gold)}
+button:focus-visible,.btn:focus-visible{outline:3px solid var(--cyan);outline-offset:2px}
+[hidden]{display:none!important}
+.screen{position:fixed;inset:0}
+#start,#done_s{padding:max(20px,env(safe-area-inset-top)) 20px 24px;overflow:auto;display:grid;gap:14px;align-content:start;max-width:560px;margin:auto}
+h1{font-size:24px}ol{padding-left:22px;color:var(--mut);display:grid;gap:6px}ol b,p b{color:var(--ink)}
+p.m{color:var(--mut)}
+#live{background:#000}#vid,#ov{position:absolute;inset:0;width:100%;height:100%}#vid{object-fit:cover}
+#top{position:absolute;top:0;left:0;right:0;padding:max(10px,env(safe-area-inset-top)) 12px 10px;background:linear-gradient(#000c,#0000)}
+#msg{font-weight:700;font-size:18px;text-shadow:0 1px 3px #000;max-width:calc(100% - 150px)}#msg[data-l=ok]{color:var(--ok)}#msg[data-l=warn]{color:var(--warn)}#msg[data-l=bad]{color:var(--bad)}
+#prog{font-size:14px;color:#fff;margin-top:2px;text-shadow:0 1px 3px #000}
+#barw{height:6px;background:#fff3;border-radius:3px;margin-top:6px;max-width:calc(100% - 150px)}#bar{height:100%;width:0;background:var(--ok);border-radius:3px;transition:width .3s}
+#dome{position:absolute;top:max(8px,env(safe-area-inset-top));right:8px;width:140px;height:140px}
+#ctl{position:absolute;left:0;right:0;bottom:0;padding:12px 12px calc(14px + env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center;justify-content:space-between;background:linear-gradient(#0000,#000d)}
+#shut{width:72px;height:72px;border-radius:50%;background:#fff;border:6px solid #fff8;padding:0}
+#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .15s}
+#sum{font-size:17px}label.btn input{display:none}
+</style></head><body>
+<div id="start" class="screen">
+ <h1>3D scan: guided capture</h1>
+ <p class="m">Put the object in the middle of your printed marker sheet. The six square tags tell the phone exactly where it is, like GPS for your camera, and also give true millimetre scale.</p>
+ <ol><li>Tap <b>Start camera</b>.</li><li>Walk slowly round the object. A <b>dome</b> in the corner fills green as each angle is photographed.</li><li>Photos are taken <b>automatically</b> when you hold still at a new angle. Follow the blue slice.</li><li>Tap <b>Finish</b> and save the zip.</li></ol>
+ <button id="go" class="pri">Start camera</button>
+ <label class="btn">Or add photos you already took<input id="files" type="file" accept="image/*" multiple></label>
+ <p id="startmsg" class="m"></p>
+</div>
+<div id="live" class="screen" hidden>
+ <video id="vid" playsinline muted></video><canvas id="ov"></canvas><div id="flash"></div>
+ <div id="top"><div id="msg">Point at the marker sheet</div><div id="prog"></div><div id="barw"><div id="bar"></div></div></div>
+ <canvas id="dome"></canvas>
+ <div id="ctl"><button id="auto" aria-pressed="true">Auto on</button><button id="shut" aria-label="Take photo"></button><button id="done" disabled>Finish</button></div>
+</div>
+<div id="done_s" class="screen" hidden>
+ <h1>Capture done</h1><p id="sum"></p><p id="gaps" class="m"></p>
+ <a id="dl" class="btn pri">Save photos + poses (.zip)</a>
+ <button id="share" hidden>Share…</button>
+ <button id="back">Back to camera</button><button id="reset">Start over</button>
+ <p class="m">The zip holds every photo and <b>poses.json</b> (where each photo was taken from, in millimetres). 3D reconstruction from this zip is the next step.</p>
+</div>
+<script>
+{
+const $=i=>document.getElementById(i);
+const TAGS=[{id:'TL',x:20,y:55},{id:'TR',x:175,y:55},{id:'ML',x:20,y:130},{id:'MR',x:175,y:130},{id:'BL',x:20,y:205},{id:'BR',x:175,y:205}];
+const ROWS={TL:['######','#.#..#','##.#.#','###..#','###.##','######'],TR:['######','######','#....#','#.##.#','#.#.##','######'],
+ ML:['######','##.#.#','##.###','#.##.#','#...##','######'],MR:['######','##...#','#.##.#','#..###','#..#.#','######'],
+ BL:['######','#.##.#','#.##.#','##.###','##..##','######'],BR:['######','###..#','###..#','###.##','#..#.#','######']};
+TAGS.forEach(t=>t.b=ROWS[t.id].join('').split('').map(c=>c==='#'?1:0));
+const FRAME=[[20,55],[190,55],[190,220],[20,220]];
+
+/* ---------- math ---------- */
+const D=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
+function solve(A,b){const n=b.length,M=A.map((r,i)=>[...r,b[i]]);
+ for(let c=0;c<n;c++){let p=c;for(let r=c+1;r<n;r++)if(Math.abs(M[r][c])>Math.abs(M[p][c]))p=r;
+  if(Math.abs(M[p][c])<1e-12)return null;[M[c],M[p]]=[M[p],M[c]];
+  for(let r=0;r<n;r++)if(r!==c){const f=M[r][c]/M[c][c];if(f)for(let k=c;k<=n;k++)M[r][k]-=f*M[c][k];}}
+ return M.map((r,i)=>r[n]/r[i]);}
+const ap=(h,[x,y])=>{const w=h[6]*x+h[7]*y+h[8];return[(h[0]*x+h[1]*y+h[2])/w,(h[3]*x+h[4]*y+h[5])/w]};
+function inv(m){const[a,b,c,d,e,f,g,h,i]=m,A=e*i-f*h,B=-(d*i-f*g),C=d*h-e*g,det=a*A+b*B+c*C;
+ return[A,-(b*i-c*h),b*f-c*e,B,a*i-c*g,-(a*f-c*d),C,-(a*h-b*g),a*e-b*d].map(v=>v/det);}
+const mul=(a,b)=>{const r=[];for(let i=0;i<3;i++)for(let j=0;j<3;j++)r.push(a[i*3]*b[j]+a[i*3+1]*b[3+j]+a[i*3+2]*b[6+j]);return r};
+function nrm(P){const mx=P.reduce((s,p)=>s+p[0],0)/P.length,my=P.reduce((s,p)=>s+p[1],0)/P.length;
+ const d=P.reduce((s,p)=>s+Math.hypot(p[0]-mx,p[1]-my),0)/P.length||1,s=Math.SQRT2/d;return[s,0,-s*mx,0,s,-s*my,0,0,1];}
+function homog(src,dst){ // least squares, any n>=4
+ const Ts=nrm(src),Td=nrm(dst),A=Array.from({length:8},()=>Array(8).fill(0)),b=Array(8).fill(0);
+ src.forEach((p,i)=>{const[x,y]=ap(Ts,p),[u,v]=ap(Td,dst[i]);
+  for(const[r,t]of[[[x,y,1,0,0,0,-u*x,-u*y],u],[[0,0,0,x,y,1,-v*x,-v*y],v]])
+   for(let j=0;j<8;j++){b[j]+=r[j]*t;for(let k=0;k<8;k++)A[j][k]+=r[j]*r[k];}});
+ const h=solve(A,b);if(!h)return null;const H=mul(inv(Td),mul([...h,1],Ts));return H.map(v=>v/H[8]);}
+function fit(P){ // circle least squares (Kasa), centred
+ if(P.length<3)return null;const mx=P.reduce((s,p)=>s+p[0],0)/P.length,my=P.reduce((s,p)=>s+p[1],0)/P.length;
+ const A=[[0,0,0],[0,0,0],[0,0,0]],b=[0,0,0];
+ for(const[X,Y]of P){const x=X-mx,y=Y-my,r=[x,y,1],z=-(x*x+y*y);for(let i=0;i<3;i++){b[i]+=r[i]*z;for(let j=0;j<3;j++)A[i][j]+=r[i]*r[j];}}
+ const s=solve(A,b);if(!s)return null;const x=-s[0]/2,y=-s[1]/2,r2=x*x+y*y-s[2];return r2>0?{x:x+mx,y:y+my,r:Math.sqrt(r2)}:null;}
+const area=P=>{let s=0;P.forEach((p,i)=>{const q=P[(i+1)%P.length];s+=p[0]*q[1]-q[0]*p[1]});return s/2};
+
+/* ---------- image helpers ---------- */
+let gcv;
+function gray(src,max){const sw=src.videoWidth||src.width,sh=src.videoHeight||src.height,k=Math.max(1,Math.max(sw,sh)/max),w=Math.round(sw/k),h=Math.round(sh/k);
+ gcv=gcv||document.createElement('canvas');gcv.width=w;gcv.height=h;const x=gcv.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,w,h);
+ const d=x.getImageData(0,0,w,h).data,g=new Uint8Array(w*h);for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8;
+ return{g,w,h,k:sw/w};}
+function smp(G,x,y){const{g,w,h}=G;if(x<0||y<0||x>=w-1||y>=h-1)return-1;const x0=x|0,y0=y|0,fx=x-x0,fy=y-y0,i=y0*w+x0;
+ return(g[i]*(1-fx)+g[i+1]*fx)*(1-fy)+(g[i+w]*(1-fx)+g[i+w+1]*fx)*fy;}
+
+/* ---------- marker detection ---------- */
+function quads(G){
+ const{g,w,h}=G,W=w+1,I=new Float64Array(W*(h+1));
+ for(let y=0;y<h;y++){let s=0;for(let x=0;x<w;x++){s+=g[y*w+x];I[(y+1)*W+x+1]=I[y*W+x+1]+s;}}
+ const r=Math.max(6,Math.round(Math.max(w,h)/28)),bin=new Uint8Array(w*h);
+ for(let y=0;y<h;y++){const y0=Math.max(0,y-r),y1=Math.min(h,y+r+1);for(let x=0;x<w;x++){const x0=Math.max(0,x-r),x1=Math.min(w,x+r+1);
+  const m=(I[y1*W+x1]-I[y0*W+x1]-I[y1*W+x0]+I[y0*W+x0])/((y1-y0)*(x1-x0));if(g[y*w+x]<m-8)bin[y*w+x]=1;}}
+ const lab=new Int32Array(w*h),st=new Int32Array(w*h),out=[],minA=Math.max(60,w*h*2e-5),maxA=w*h*.08;let n=0;
+ for(let i=0;i<w*h;i++){if(!bin[i]||lab[i])continue;n++;let sp=0,cnt=0,x0=w,x1=0,y0=h,y1=0;st[sp++]=i;lab[i]=n;
+  while(sp){const p=st[--sp],x=p%w,y=(p-x)/w;cnt++;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
+   if(x>0&&bin[p-1]&&!lab[p-1]){lab[p-1]=n;st[sp++]=p-1}if(x<w-1&&bin[p+1]&&!lab[p+1]){lab[p+1]=n;st[sp++]=p+1}
+   if(y>0&&bin[p-w]&&!lab[p-w]){lab[p-w]=n;st[sp++]=p-w}if(y<h-1&&bin[p+w]&&!lab[p+w]){lab[p+w]=n;st[sp++]=p+w}}
+  const bw=x1-x0+1,bh=y1-y0+1;if(cnt<minA||cnt>maxA||bw<10||bh<10||bw>2.5*bh||bh>2.5*bw||x0<1||y0<1||x1>w-2||y1>h-2)continue;
+  const B=[];for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const p=y*w+x;if(lab[p]!==n)continue;if(lab[p-1]!==n||lab[p+1]!==n||lab[p-w]!==n||lab[p+w]!==n)B.push([x,y]);}
+  const c=[(x0+x1)/2,(y0+y1)/2],far=(o,f)=>{let b=null,m=-1e9;for(const q of B){const v=f(q);if(v>m){m=v;b=q}}return b};
+  const p1=far(c,q=>D(q,c)),p2=far(c,q=>D(q,p1)),sd=q=>(p2[0]-p1[0])*(q[1]-p1[1])-(p2[1]-p1[1])*(q[0]-p1[0]);
+  const p3=far(c,sd),p4=far(c,q=>-sd(q));let Q=[p1,p3,p2,p4];
+  const qa=Math.abs(area(Q));if(qa<cnt*.9||qa>bw*bh*1.05)continue;
+  const sides=Q.map((p,i)=>D(p,Q[(i+1)%4])),mn=Math.min(...sides),mx=Math.max(...sides);if(mn<8||mx>mn*2.2)continue;
+  const m=[(p1[0]+p2[0]+p3[0]+p4[0])/4,(p1[1]+p2[1]+p3[1]+p4[1])/4];
+  Q.sort((a,b)=>Math.atan2(a[1]-m[1],a[0]-m[0])-Math.atan2(b[1]-m[1],b[0]-m[0]));
+  out.push(Q.map(p=>[p[0]+.5,p[1]+.5]));}
+ return out;}
+function refine(G,Q){ // subpixel corners from edge line fits
+ const m=[Q.reduce((s,p)=>s+p[0],0)/4,Q.reduce((s,p)=>s+p[1],0)/4],L=[];let widths=[],con=[];
+ for(let i=0;i<4;i++){const a=Q[i],b=Q[(i+1)%4],len=D(a,b),t=[(b[0]-a[0])/len,(b[1]-a[1])/len];let nv=[-t[1],t[0]];
+  const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];if((mid[0]-m[0])*nv[0]+(mid[1]-m[1])*nv[1]<0)nv=[-nv[0],-nv[1]];
+  const R=Math.max(2,len*.1),pts=[];
+  for(let s=.18;s<=.82;s+=.04){const o=[a[0]+(b[0]-a[0])*s,a[1]+(b[1]-a[1])*s],pr=[];
+   for(let d=-R;d<=R;d+=.5)pr.push(smp(G,o[0]+nv[0]*d,o[1]+nv[1]*d));if(pr.some(v=>v<0))continue;
+   const lo=Math.min(...pr),hi=Math.max(...pr);if(hi-lo<25)continue;const th=(lo+hi)/2;let best=null;
+   for(let k=1;k<pr.length;k++)if((pr[k-1]-th)*(pr[k]-th)<=0&&pr[k]!==pr[k-1]){const d=-R+(k-1+(th-pr[k-1])/(pr[k]-pr[k-1]))*.5;if(best===null||Math.abs(d)<Math.abs(best))best=d;}
+   if(best===null)continue;let gm=0;for(let k=1;k<pr.length;k++)gm=Math.max(gm,Math.abs(pr[k]-pr[k-1])/.5);
+   widths.push((hi-lo)/gm);con.push([lo,hi]);pts.push([o[0]+nv[0]*best,o[1]+nv[1]*best]);}
+  if(pts.length<4)return{Q,widths,con};
+  const mx=pts.reduce((s,p)=>s+p[0],0)/pts.length,my=pts.reduce((s,p)=>s+p[1],0)/pts.length;let sxx=0,sxy=0,syy=0;
+  for(const[x,y]of pts){sxx+=(x-mx)**2;sxy+=(x-mx)*(y-my);syy+=(y-my)**2}
+  const th=Math.atan2(2*sxy,sxx-syy)/2;L.push([mx,my,Math.cos(th),Math.sin(th)]);}
+ const X=(l1,l2)=>{const d=l1[2]*l2[3]-l1[3]*l2[2];if(Math.abs(d)<1e-9)return null;const t=((l2[0]-l1[0])*l2[3]-(l2[1]-l1[1])*l2[2])/d;return[l1[0]+l1[2]*t,l1[1]+l1[3]*t]};
+ const R=[];for(let i=0;i<4;i++){const p=X(L[(i+3)%4],L[i]);if(!p||D(p,Q[i])>Math.max(4,D(Q[0],Q[2])*.08))return{Q,widths,con};R.push(p);}
+ return{Q:R,widths,con};}
+function decode(G,Q){
+ let best=null;
+ for(let s=0;s<4;s++)for(const dir of[1,-1]){const o=[0,1,2,3].map(k=>Q[(s+dir*k+8)%4]);const h=homog([[0,0],[6,0],[6,6],[0,6]],o);if(!h)continue;
+  const v=[];for(let r=0;r<6;r++)for(let c=0;c<6;c++){const p=ap(h,[c+.5,r+.5]);v.push(smp(G,p[0],p[1]))}
+  if(v.some(x=>x<0))continue;const lo=Math.min(...v),hi=Math.max(...v);if(hi-lo<30)continue;const th=(lo+hi)/2,bits=v.map(x=>x<th?1:0);
+  for(const t of TAGS){let e=0;for(let i=0;i<36;i++)if(bits[i]!==t.b[i])e++;if(e<=1&&(!best||e<best.e))best={t,e,o};}}
+ return best;}
+function findSheet(Gs,Gf){ // Gs: small gray for search, Gf: gray to refine on (same image)
+ const k=Gs.k/Gf.k,found={};let widths=[],con=[];
+ for(const q of quads(Gs)){const qs=q.map(p=>[p[0]*k,p[1]*k]);const m=decode(Gf,qs);if(!m)continue;
+  const r=refine(Gf,m.o);const prev=found[m.t.id];if(prev&&prev.e<=m.e)continue;found[m.t.id]={t:m.t,e:m.e,o:r.Q};widths.push(...r.widths);con.push(...r.con);}
+ const list=Object.values(found);if(list.length<2)return{n:list.length,list};
+ const src=[],dst=[];for(const f of list){const{x,y}=f.t;[[x,y],[x+15,y],[x+15,y+15],[x,y+15]].forEach((p,i)=>{dst.push(p);src.push([f.o[i][0]*Gf.k,f.o[i][1]*Gf.k])})}
+ const H=homog(src,dst);if(!H)return{n:list.length,list};
+ const rms=Math.sqrt(src.reduce((s,p,i)=>s+D(ap(H,p),dst[i])**2,0)/src.length);
+ widths.sort((a,b)=>a-b);const blur=widths.length?widths[widths.length>>1]*Gf.k:0;
+ const ct=con.length?con.reduce((s,c)=>s+(c[1]-c[0]),0)/con.length:0;
+ return{n:list.length,list,H,rms,blur,ct,src,dst,K:Gf.k};}
+
+function sheetCanvas(k,board){const c=document.createElement('canvas');c.width=210*k;c.height=297*k;const g=c.getContext('2d');g.scale(k,k);
+ g.fillStyle='#f6f6f1';g.fillRect(0,0,210,297);g.fillStyle='#1d2b36';g.font='7px Inter,sans-serif';g.fillText('PCB / Planar calibration',20,22);
+ g.font='3px Inter,sans-serif';g.fillText('A4 Print at 100%. Check both bars before use. Keep all six tags flat and visible.',20,31);
+ for(const t of TAGS){g.fillStyle='#111';t.b.forEach((v,i)=>{if(v)g.fillRect(t.x+(i%6)*2.5-.01,t.y+Math.floor(i/6)*2.5-.01,2.52,2.52)})}
+ g.strokeStyle='#222';g.lineWidth=.3;g.beginPath();g.moveTo(55,250);g.lineTo(155,250);g.moveTo(55,248);g.lineTo(55,252);g.moveTo(155,248);g.lineTo(155,252);
+ g.moveTo(15,90);g.lineTo(15,190);g.moveTo(13,90);g.lineTo(17,90);g.moveTo(13,190);g.lineTo(17,190);g.stroke();
+ if(board){const X=55,Y=97;g.fillStyle='#0003';g.fillRect(X+1.2,Y+1.4,100,80);g.fillStyle='#0b6b42';g.fillRect(X,Y,100,80);
+  g.strokeStyle='#c9a227';g.lineWidth=.45;g.beginPath();for(let i=0;i<8;i++){g.moveTo(X+20+i*2.54,Y+70);g.lineTo(X+20+i*2.54,Y+56);g.lineTo(X+44+i*3,Y+42)}g.stroke();
+  const ring=(x,y,r,h)=>{g.fillStyle='#d8b04a';g.beginPath();g.arc(X+x,Y+y,r,0,7);g.fill();g.fillStyle='#f6f6f1';g.beginPath();g.arc(X+x,Y+y,h,0,7);g.fill()};
+  [[4,4],[96,4],[96,76],[4,76]].forEach(([x,y])=>ring(x,y,3,1.6));for(let i=0;i<8;i++)ring(20+i*2.54,70,.9,.5);
+  g.fillStyle='#1a1a1a';g.fillRect(X+42,Y+20,24,24);g.fillStyle='#d8b04a';for(let i=0;i<7;i++){g.fillRect(X+43+i*3.2,Y+18,1.4,2);g.fillRect(X+43+i*3.2,Y+44,1.4,2)}
+  g.fillStyle='#eef';g.font='3.2px Inter,sans-serif';g.fillText('SAMPLE BOARD  100 x 80',X+8,Y+12);}
+ return c;}
+/* ---------- 3D guided capture ---------- */
+const O=[105,137.5,0];                       // dome centre = middle of the sheet (where the object sits)
+const RINGS=[{lo:15,hi:35,n:12},{lo:35,hi:55,n:12},{lo:55,hi:75,n:8},{lo:75,hi:90,n:1}];
+const CELLS=[];RINGS.forEach((r,ri)=>{for(let k=0;k<r.n;k++)CELLS.push({ri,k,az:r.n>1?(k+.5)*360/r.n:0,el:r.n>1?(r.lo+r.hi)/2:90})});
+const rad=d=>d*Math.PI/180,deg=r=>r*180/Math.PI;
+const dirOf=(az,el)=>[Math.cos(rad(el))*Math.cos(rad(az)),Math.cos(rad(el))*Math.sin(rad(az)),Math.sin(rad(el))];
+const sep=(a,b)=>{const u=dirOf(a.az,a.el),v=dirOf(b.az,b.el);return deg(Math.acos(Math.max(-1,Math.min(1,u[0]*v[0]+u[1]*v[1]+u[2]*v[2]))))};
+function cellOf(az,el){let ri=RINGS.findIndex(r=>el<r.hi);if(ri<0)ri=RINGS.length-1;const r=RINGS[ri];
+ const k=r.n===1?0:Math.floor((((az%360)+360)%360)/360*r.n);return CELLS.findIndex(c=>c.ri===ri&&c.k===k)}
+const med=a=>{const s=[...a].sort((x,y)=>x-y);return s[s.length>>1]};
+
+/* camera pose from the sheet homography. H maps image px -> sheet mm. Returns camera centre in sheet mm. */
+const fMap={};
+function poseFrom(H,W,Hh,noPush){
+ const S=inv(H),cx0=W/2,cy0=Hh/2,m=Math.max(W,Hh);
+ const g=[S[0]-cx0*S[6],S[1]-cx0*S[7],S[2]-cx0*S[8],S[3]-cy0*S[6],S[4]-cy0*S[7],S[5]-cy0*S[8],S[6],S[7],S[8]];
+ const key=W+'x'+Hh,den=g[6]*g[7],num=-(g[0]*g[1]+g[3]*g[4]);
+ let f1=den!==0&&num/den>0?Math.sqrt(num/den):0;
+ if(!noPush&&f1>.5*m&&f1<3*m){(fMap[key]=fMap[key]||[]).push(f1);if(fMap[key].length>40)fMap[key].shift()}
+ const f=fMap[key]&&fMap[key].length>=3?med(fMap[key]):(f1>.5*m&&f1<3*m?f1:.85*m),fe=!!(fMap[key]&&fMap[key].length>=3);
+ const b1=[g[0]/f,g[3]/f,g[6]],b2=[g[1]/f,g[4]/f,g[7]],b3=[g[2]/f,g[5]/f,g[8]];
+ const l=2/(Math.hypot(...b1)+Math.hypot(...b2));let r1=b1.map(v=>v*l),r2=b2.map(v=>v*l),t=b3.map(v=>v*l);
+ if(t[2]<0){r1=r1.map(v=>-v);r2=r2.map(v=>-v);t=t.map(v=>-v)}
+ const r3=[r1[1]*r2[2]-r1[2]*r2[1],r1[2]*r2[0]-r1[0]*r2[2],r1[0]*r2[1]-r1[1]*r2[0]];
+ const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+ const C=[-dot(r1,t),-dot(r2,t),-dot(r3,t)],v=[C[0]-O[0],C[1]-O[1],C[2]-O[2]],d=Math.hypot(...v);
+ return{C,f,fEst:fe,dist:d,az:((deg(Math.atan2(v[1],v[0]))%360)+360)%360,el:deg(Math.asin(Math.min(1,Math.abs(v[2])/d)))};}
+function analyse(src,hi){
+ const W=src.videoWidth||src.width,Hh=src.videoHeight||src.height,Gs=gray(src,720),Gf=hi?gray(src,2400):Gs,r=findSheet(Gs,Gf);
+ const a={r,W,Hh,Gs,n:r.n,ok:false};
+ if(r.H&&r.n>=2){a.p=poseFrom(r.H,W,Hh);a.rms=r.rms;a.ok=true;
+  const c=ap(inv(r.H),O);a.obj=[c[0]/W-.5,c[1]/Hh-.5]}   // where the sheet centre is in the frame (-.5..+.5)
+ return a}
+function sharp(src){const G=gray(src,1000),{g,w,h}=G;let s=0,n=0;for(let y=1;y<h-1;y+=2)for(let x=1;x<w-1;x+=2){const i=y*w+x;s+=Math.abs(g[i+1]-g[i-1])+Math.abs(g[i+w]-g[i-w]);n++}return s/n}
+
+/* ---------- state ---------- */
+const ph=[],covered=new Set();let live=null,cur=null,prev=null,steady=0,busy=false,auto=true,stream=null,raf=0,lastT=0,msgT=0;
+const vid=$('vid'),ov=$('ov'),ox=ov.getContext('2d'),dm=$('dome'),dx=dm.getContext('2d');
+function say(t,l){$('msg').textContent=t;$('msg').dataset.l=l||''}
+
+/* ---------- dome ---------- */
+function drawDome(target){
+ const S=dm.width,c=S/2,R=S/2-8,rr=el=>(90-el)/75*R;dx.clearRect(0,0,S,S);
+ dx.fillStyle='#000a';dx.beginPath();dx.arc(c,c,R+6,0,7);dx.fill();
+ CELLS.forEach((cl,i)=>{const r=RINGS[cl.ri],a0=r.n===1?0:cl.k*360/r.n,a1=r.n===1?360:(cl.k+1)*360/r.n,rIn=r.n===1?0:rr(r.hi),rOut=rr(r.lo);
+  const cell=(ra,rb)=>{dx.beginPath();dx.arc(c,c,rb,rad(a0),rad(a1));if(r.n===1)dx.lineTo(c,c);else dx.arc(c,c,ra,rad(a1),rad(a0),true);dx.closePath()};
+  cell(rIn,rOut);dx.fillStyle=covered.has(i)?'#3ddc84':'#ffffff22';dx.fill();
+  if(i===target){dx.fillStyle='#59d4ff66';dx.fill();dx.strokeStyle='#59d4ff';dx.lineWidth=3;dx.stroke()}
+  dx.strokeStyle='#0008';dx.lineWidth=1.5;cell(rIn,rOut);dx.stroke()});
+ const P=(az,el)=>[c+rr(Math.max(15,el))*Math.cos(rad(az)),c+rr(Math.max(15,el))*Math.sin(rad(az))];
+ ph.forEach(p=>{const q=P(p.az,p.el);dx.fillStyle='#fff';dx.beginPath();dx.arc(q[0],q[1],2.5,0,7);dx.fill()});
+ if(cur){const q=P(cur.az,cur.el);dx.fillStyle='#ffc53d';dx.strokeStyle='#000';dx.lineWidth=2;dx.beginPath();dx.arc(q[0],q[1],8,0,7);dx.fill();dx.stroke()}
+ dx.fillStyle='#fff';dx.font='600 11px system-ui';dx.textAlign='center';dx.fillText('sheet top',c,12);dx.fillText('sheet bottom',c,S-4)}
+function nextTarget(){let best=-1,bd=1e9;const from=cur||(ph.length?ph[ph.length-1]:{az:90,el:30});
+ CELLS.forEach((cl,i)=>{if(covered.has(i))return;const d=sep(from,cl);if(d<bd){bd=d;best=i}});return best}
+function guide(t){const cl=CELLS[t];if(!cur)return'Show the marker sheet to the camera';
+ let da=((cl.az-cur.az+540)%360)-180;const de=cl.el-cur.el,out=[];
+ if(cl.el>=89&&cur.el<75)out.push('lift the phone to look straight down');
+ else{if(Math.abs(da)>8)out.push('walk '+Math.round(Math.abs(da))+'° '+(da>0?'clockwise':'anticlockwise')+' round the object');
+  if(de>8)out.push('raise the phone higher');else if(de<-8)out.push('lower the phone');}
+ return out.length?'Go to the blue slice: '+out.join(', ')+'.':'Hold here…'}
+
+/* ---------- capture ---------- */
+function flashShot(){const f=$('flash');f.style.opacity=.8;setTimeout(()=>f.style.opacity=0,120)}
+async function takeStill(){let b=null;const tr=stream&&stream.getVideoTracks()[0];
+ try{if(window.ImageCapture&&tr)b=await new ImageCapture(tr).takePhoto()}catch(e){}
+ if(!b){const c=document.createElement('canvas');c.width=vid.videoWidth;c.height=vid.videoHeight;c.getContext('2d').drawImage(vid,0,0);b=await new Promise(r=>c.toBlob(r,'image/jpeg',.95))}
+ return b}
+async function addBlob(b,name){
+ let bmp;try{bmp=await createImageBitmap(b)}catch(e){return{ok:false,why:'Could not read that image'}}
+ const a=analyse(bmp,true),s=sharp(bmp);
+ if(!a.ok||a.n<3){bmp.close&&bmp.close();return{ok:false,why:'Sheet not clear enough in that photo ('+a.n+' of 6 tags). Not kept.'}}
+ if(ph.length>=3&&s<.55*med(ph.map(p=>p.sharp))){bmp.close&&bmp.close();return{ok:false,why:'That photo is blurry. Not kept: hold still.'}}
+ const cell=cellOf(a.p.az,a.p.el),near=ph.reduce((m,p)=>Math.min(m,sep(p,a.p)),999);
+ if(near<5){bmp.close&&bmp.close();return{ok:false,why:'Too close to a photo you already have. Move on.'}}
+ ph.push({blob:b,name:name||'img_'+String(ph.length+1).padStart(3,'0')+'.jpg',az:a.p.az,el:a.p.el,dist:a.p.dist,C:a.p.C,f:a.p.f,fEst:a.p.fEst,W:a.W,Hh:a.Hh,n:a.n,rms:a.rms,H:a.r.H,sharp:s,cell,near});
+ covered.add(cell);bmp.close&&bmp.close();return{ok:true,cell,near}}
+async function shoot(manual){if(busy||!stream)return;busy=true;try{flashShot();const b=await takeStill();const r=await addBlob(b);
+ if(r.ok){say(r.near>30&&r.near<999?'Saved, but the gap to your nearest photo is '+Math.round(r.near)+'°. Take one in between for overlap.':'Saved '+ph.length+'. '+(covered.size===CELLS.length?'Full dome covered!':''),r.near>30&&r.near<999?'warn':'ok');}
+ else say(r.why,'bad');ui()}finally{busy=false;steady=0}}
+function stats(){const ring=RINGS.map((r,ri)=>CELLS.filter((c,i)=>c.ri===ri&&covered.has(i)).length+'/'+r.n);return ring}
+function ui(){const n=covered.size,tot=CELLS.length;$('prog').textContent=ph.length+' photos · '+n+'/'+tot+' angles';
+ $('bar').style.width=(100*n/tot)+'%';$('done').disabled=ph.length<3;$('done').textContent=n>=Math.ceil(tot*.8)?'Finish ✓':'Finish';
+ $('done').classList.toggle('pri',n>=Math.ceil(tot*.8));drawDome(nextTarget())}
+
+/* ---------- live loop ---------- */
+async function camOpen(){try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}},audio:false})}
+ catch(e){$('startmsg').textContent='Camera not available here ('+(e.name||'blocked')+'). Open this page directly in your phone browser, or use "Add photos" instead.';return}
+ vid.srcObject=stream;await vid.play();show('live');raf=requestAnimationFrame(loop)}
+function camClose(){cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null}
+function loop(t){raf=requestAnimationFrame(loop);if(t-lastT<180||!vid.videoWidth||busy)return;lastT=t;
+ const a=analyse(vid,false),W=a.W,Hh=a.Hh,cw=ov.clientWidth,ch=ov.clientHeight,d=devicePixelRatio||1;ov.width=cw*d;ov.height=ch*d;ox.setTransform(d,0,0,d,0,0);
+ const s=Math.max(cw/W,ch/Hh),offx=(cw-W*s)/2,offy=(ch-Hh*s)/2,M=p=>[offx+p[0]*s,offy+p[1]*s];   // object-fit:cover
+ ox.lineWidth=3;ox.strokeStyle='#3ddc84';for(const f of a.r.list||[]){ox.beginPath();f.o.forEach((p,i)=>{const q=M([p[0]*a.Gs.k,p[1]*a.Gs.k]);i?ox.lineTo(...q):ox.moveTo(...q)});ox.closePath();ox.stroke()}
+ const was=cur;cur=a.ok?a.p:null;
+ if(a.ok){const q=M([(a.obj[0]+.5)*W,(a.obj[1]+.5)*Hh]);ox.strokeStyle='#ffc53d';ox.beginPath();ox.arc(q[0],q[1],14,0,7);ox.moveTo(q[0]-22,q[1]);ox.lineTo(q[0]+22,q[1]);ox.moveTo(q[0],q[1]-22);ox.lineTo(q[0],q[1]+22);ox.stroke()}
+ if(a.ok&&was&&Math.hypot(cur.C[0]-was.C[0],cur.C[1]-was.C[1],cur.C[2]-was.C[2])<.012*cur.dist)steady++;else steady=0;
+ const tg=nextTarget();drawDome(tg);if(!a.ok){say(a.n?'Only '+a.n+' tag seen. Keep the whole sheet in view.':'Point the camera at the marker sheet. Keep the object on it.','bad');return}
+ if(a.n<4){say('Only '+a.n+' of 6 tags visible. Step back or tilt so more show.','warn');return}
+ if(Math.abs(a.obj[0])>.3||Math.abs(a.obj[1])>.3){say('Aim so the cross is near the middle of the screen.','warn');return}
+ if(cur.el<15){say('Too low. Raise the phone a bit.','warn');return}
+ const here=cellOf(cur.az,cur.el),near=ph.reduce((m,p)=>Math.min(m,sep(p,cur)),999);
+ if(tg<0){say('All angles covered. Tap Finish.','ok');return}
+ if(covered.has(here)||near<8){say(guide(tg),'');return}
+ if(!auto){say('New angle. Tap the shutter.','ok');return}
+ if(steady>=2){say('Capturing…','ok');shoot()}else say('New angle. Hold still…','ok')}
+
+/* ---------- zip + export ---------- */
+const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=u=>{let c=~0;for(let i=0;i<u.length;i++)c=CRC[(c^u[i])&255]^(c>>>8);return~c>>>0};
+async function makeZip(files){const parts=[],cen=[];let off=0;const enc=new TextEncoder();
+ for(const f of files){const nm=enc.encode(f.name),d=f.data,crc=crc32(d),h=new DataView(new ArrayBuffer(30));
+  h.setUint32(0,0x04034b50,true);h.setUint16(4,20,true);h.setUint16(6,0x0800,true);h.setUint16(8,0,true);h.setUint32(14,crc,true);h.setUint32(18,d.length,true);h.setUint32(22,d.length,true);h.setUint16(26,nm.length,true);
+  parts.push(h.buffer,nm,d);const c=new DataView(new ArrayBuffer(46));
+  c.setUint32(0,0x02014b50,true);c.setUint16(4,20,true);c.setUint16(6,20,true);c.setUint16(8,0x0800,true);c.setUint32(16,crc,true);c.setUint32(20,d.length,true);c.setUint32(24,d.length,true);c.setUint16(28,nm.length,true);c.setUint32(42,off,true);
+  cen.push(c.buffer,nm);off+=30+nm.length+d.length}
+ const cs=cen.reduce((s,b)=>s+b.byteLength,0),e=new DataView(new ArrayBuffer(22));
+ e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
+ return new Blob([...parts,...cen,e.buffer],{type:'application/zip'})}
+function posesJson(){return JSON.stringify({format:'pcb-photo-measure-scan/1',units:'mm',
+ sheet:{tags:TAGS.map(t=>({id:t.id,x:t.x,y:t.y,size:15})),dict:'DICT_4X4_50 ids 0-5',origin:'top-left of A4 sheet, x right, y down, z into the table',object_centre_mm:O},
+ note:'cam_pos_mm and H are estimates from the marker sheet. f_px is a focal-length estimate (f_estimated=true when refined over several photos).',
+ photos:ph.map(p=>({file:p.name,width:p.W,height:p.Hh,tags:p.n,fit_rms_mm:+p.rms.toFixed(3),cam_pos_mm:p.C.map(v=>+v.toFixed(2)),azimuth_deg:+p.az.toFixed(1),elevation_deg:+p.el.toFixed(1),distance_mm:+p.dist.toFixed(1),f_px:+p.f.toFixed(1),f_estimated:p.fEst,image_to_sheet_homography:p.H.map(v=>+v.toPrecision(9)),sharpness:+p.sharp.toFixed(2)}))},null,1)}
+function refit(){for(const p of ph){const q=poseFrom(p.H,p.W,p.Hh,true);Object.assign(p,{C:q.C,f:q.f,fEst:q.fEst,dist:q.dist,az:q.az,el:q.el,cell:cellOf(q.az,q.el)})}
+ covered.clear();ph.forEach(p=>covered.add(p.cell))}
+async function exportZip(){refit();const files=[];for(const p of ph)files.push({name:p.name,data:new Uint8Array(await p.blob.arrayBuffer())});
+ files.push({name:'poses.json',data:new TextEncoder().encode(posesJson())});return makeZip(files)}
+
+/* ---------- screens ---------- */
+function show(id){['start','live','done_s'].forEach(s=>$(s).hidden=s!==id)}
+async function finish(){camClose();refit();show('done_s');const z=await exportZip();window.__zip=z;const url=URL.createObjectURL(z);$('dl').href=url;$('dl').download='scan_'+new Date().toISOString().slice(0,10)+'.zip';
+ $('sum').innerHTML='<b>'+ph.length+' photos</b>, '+covered.size+' of '+CELLS.length+' angles covered ('+stats().join(' · ')+' by ring, low to top). Zip = '+(z.size/1048576).toFixed(1)+' MB.';
+ const gaps=CELLS.map((c,i)=>covered.has(i)?'':'ring '+(c.ri+1)).filter(Boolean);$('gaps').textContent=gaps.length?'Missing: '+[...new Set(gaps)].join(', ')+'. Tap Back to camera to fill them.':'Every angle has a photo.';
+ $('share').hidden=!(navigator.canShare&&navigator.canShare({files:[new File([z],'scan.zip',{type:'application/zip'})]}))}
+$('go').onclick=camOpen;$('done').onclick=finish;$('back').onclick=()=>camOpen();$('auto').onclick=()=>{auto=!auto;$('auto').setAttribute('aria-pressed',auto);$('auto').textContent='Auto '+(auto?'on':'off')};
+$('shut').onclick=()=>shoot(true);
+$('files').onchange=async e=>{let ok=0,bad=0;$('startmsg').textContent='Checking photos…';for(const f of e.target.files){const r=await addBlob(f,f.name);r.ok?ok++:bad++;$('startmsg').textContent='Checked '+(ok+bad)+' ('+ok+' kept)…'}
+ ui();if(ph.length)finish();else $('startmsg').textContent='None of those photos showed the sheet clearly.'};
+$('share').onclick=()=>navigator.share({files:[new File([window.__zip],'scan.zip',{type:'application/zip'})],title:'3D scan photos'}).catch(()=>{});
+$('reset').onclick=()=>{if(confirm('Delete all photos and start again?')){ph.length=0;covered.clear();show('start');ui()}};
+$('dome').width=$('dome').height=260;ui();
+window.__t={analyse,poseFrom,sheetCanvas,inv,ap,homog,addBlob,ph,covered,CELLS,cellOf,fMap,sep,drawDome,exportZip,posesJson};
+}</script></body></html>
