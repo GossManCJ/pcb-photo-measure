@@ -20,7 +20,10 @@ h1{font-size:24px}p.m{color:var(--mut)}a{color:var(--cyan)}
 <p class=m>Your PC finds the marker sheet, checks every angle and builds the model while you walk round. This phone is just the camera.</p>
 <p id=link class=m>Connecting to the PC...</p>
 <button id=go class=pri disabled>Start camera</button>
-<a class=btn id=fb href="https://gossmancj.github.io/pcb-photo-measure/scan3d/">Use on-phone mode instead</a><p id=startmsg class=m></p></div>
+<a class=btn id=fb href="https://gossmancj.github.io/pcb-photo-measure/scan3d/">Use on-phone mode instead</a><p id=startmsg class=m></p>
+<div id=fbk hidden style="display:grid;gap:10px"><p class=m><b>Live camera is blocked here.</b> You can still take photos with the phone's camera app: tap below, shoot, and each photo goes straight to the PC (it checks it and builds the model). Walk round the object and take one every 20 to 30 degrees, low and high.</p>
+<label class="btn pri">Take or choose photos<input id=pf type=file accept="image/*" capture=environment multiple hidden></label>
+<button id=pfin hidden>Finish and build detailed model</button><p id=pfm class=m></p></div></div>
 <div id=live class=screen hidden><video id=vid playsinline muted></video><canvas id=ov></canvas><div id=flash></div>
 <div id=top><div id=msg>Point at the marker sheet</div><div id=prog></div><div id=pcm></div><div id=barw><div id=bar></div></div></div><canvas id=dome></canvas>
 <div id=ctl><button id=auto aria-pressed=true>Auto on</button><button id=shut aria-label="Take photo"></button><button id=done disabled>Finish</button></div></div>
@@ -60,11 +63,14 @@ async function loop(){if(running)return;running=true;
 async function shoot(){if(shooting||!stream)return;shooting=true;try{flash();beep();const b=await still(),r=await api('/live/photo?s='+SID,b,60000);
  if(r.ok)say(r.near&&r.near>30?'Saved, but the gap to your nearest photo is '+Math.round(r.near)+'°. Take one in between.':'Saved '+r.photos+'.',r.near&&r.near>30?'warn':'ok');else say(r.why||r.error||'Not kept','bad');ui(r)}catch(e){say('Upload failed, try again.','bad')}finally{shooting=false}}
 async function camOpen(){try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}},audio:false})}
- catch(e){$('startmsg').textContent='Camera not available ('+(e.name||'blocked')+'). Allow the camera for this page, or use on-phone mode.';return}
+ catch(e){$('startmsg').textContent='Camera not available ('+(e.name||'blocked')+'). Allow the camera for this page in the browser settings, or use the photo option below.';fallback();return}
  vid.srcObject=stream;await vid.play();try{navigator.wakeLock.request('screen')}catch(e){}$('start').hidden=$('done_s').hidden=true;$('live').hidden=false;drawDome(-1,st.covered);loop()}
 function camClose(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null}
 $('go').onclick=camOpen;$('shut').onclick=shoot;$('auto').onclick=()=>{auto=!auto;$('auto').setAttribute('aria-pressed',auto);$('auto').textContent='Auto '+(auto?'on':'off')};
 $('done').onclick=async()=>{camClose();$('live').hidden=true;$('done_s').hidden=false;const r=await api('/live/finish?s='+SID+'&mode=fast',null,20000);$('sum').textContent=r.error||st.photos+' photos are on the PC.'};
 $('back').onclick=camOpen;
-if(!window.isSecureContext||!navigator.mediaDevices)$('startmsg').textContent='The camera needs the secure address. On the PC page scan the QR code and accept the certificate once.';
+function fallback(){$('fbk').hidden=false}
+let pn=0;$('pf').onchange=async e=>{const o=$('pfm');for(const f of e.target.files){o.textContent='Sending photo '+(++pn)+'...';try{const r=await api('/live/photo?s='+SID,f,90000);o.textContent=(r.ok?'Kept. ':'Not kept: '+(r.why||r.error)+' ')+(r.photos!=null?r.photos+' photos, '+r.covered.length+'/'+r.total+' angles.':'');if(r.photos>=5)$('pfin').hidden=false}catch(x){o.textContent='Could not reach the PC.'}}e.target.value=''};
+$('pfin').onclick=async()=>{const r=await api('/live/finish?s='+SID+'&mode=fast',null,20000);$('pfm').textContent=r.error||'Sent. Watch the PC page for the model.'};
+if(!window.isSecureContext||!navigator.mediaDevices){$('startmsg').textContent='The live camera needs the secure address (scan the QR code on the PC page and accept the certificate once). Photos still work below.';fallback()}
 connect()}</script></body></html>"""
