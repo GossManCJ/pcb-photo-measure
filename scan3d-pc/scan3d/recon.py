@@ -63,6 +63,10 @@ def calibrate(ims, log=print):
         R, _ = cv2.Rodrigues(r); t = t.reshape(3)
         e = np.linalg.norm(cv2.projectPoints(o, r, t, K, dist)[0].reshape(-1, 2) - p, axis=1).mean()
         cams.append(dict(name=name, im=im, K=K, dist=dist, R=R, t=t, C=-R.T @ t, n=n, err=float(e)))
+    Kn, _ = cv2.getOptimalNewCameraMatrix(K, dist, (w, h), 0, (w, h))
+    m1, m2 = cv2.initUndistortRectifyMap(K, dist, None, Kn, (w, h), cv2.CV_16SC2)
+    for c in cams:                       # ideal pinhole images: pose unchanged, lens distortion removed
+        c["im"] = cv2.remap(c["im"], m1, m2, cv2.INTER_LINEAR); c["K"] = Kn; c["dist"] = np.zeros(5)
     return cams, float(rms)
 
 
@@ -201,6 +205,7 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None):
     log(f"Fine carve at {fine} mm…"); vol, org, P, keep = carve(cams, masks, fb, fine, fh)
     vol = keep_largest(vol)
     if ctx is not None: ctx.update(cams=cams, vol=vol, org=org, step=fine)
+    top = top_view(cams, vol, org, fine, outdir)
     log("Building mesh…"); verts, faces = mesh_from(vol, org, fine)
     log("Colouring…"); col = colours(cams, verts, faces)
     write_stl(os.path.join(outdir, "model.stl"), verts, faces); write_ply(os.path.join(outdir, "model.ply"), verts, faces, col); write_obj(os.path.join(outdir, "model.obj"), verts, faces, col)
@@ -212,9 +217,73 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None):
                per_photo=[dict(file=c["name"], tags=c["n"], tag_err_px=round(c["err"], 2)) for c in cams],
                caveats=["Visual hull: outside shape is measured, hollows/dents are filled in.", "Light/white objects on white paper may be cut away: use a contrasting object or mat.",
                         "Edges can be up to about 1 voxel (0.5 mm) plus photo blur off."])
-    rep["warnings"] = warnings(cams, rep)
+    rep["warnings"] = warnings(cams, rep); rep["top_view"] = top
     json.dump(rep, open(os.path.join(outdir, "report.json"), "w"), indent=1)
     log("Done."); return rep
+
+
+def top_view(cams, vol, org, step, outdir):
+    """Straight-down picture of the object's top surface (mm-accurate) + automatic hole suggestions."""
+    fp = vol.any(2)
+    if not fp.any(): return None
+    top = (vol.shape[2] - np.argmax(vol[:, :, ::-1], axis=2)) * step           # height of the top surface per column (mm)
+    ix = np.where(fp.any(1))[0]; iy = np.where(fp.any(0))[0]; m = int(3 / step)
+    i0, i1 = max(0, ix[0] - m), min(vol.shape[0], ix[-1] + 1 + m); j0, j1 = max(0, iy[0] - m), min(vol.shape[1], iy[-1] + 1 + m)
+    x0, y0 = org[0] + i0 * step, org[1] + j0 * step; wmm, hmm = (i1 - i0) * step, (j1 - j0) * step
+    ppm = min(10.0, 1600.0 / max(wmm, hmm)); W, H = int(wmm * ppm), int(hmm * ppm)
+    u, v = np.meshgrid((np.arange(W) + .5) / ppm, (np.arange(H) + .5) / ppm)
+    ci = np.clip(((u / step).astype(int)) + 0, 0, i1 - i0 - 1) + i0; cj = np.clip(((v / step).astype(int)), 0, j1 - j0 - 1) + j0
+    hh = top[ci, cj]; inside = fp[ci, cj]
+    P = np.stack([(x0 + u).ravel(), (y0 + v).ravel(), (-hh).ravel()], 1).astype(np.float32)
+    O = np.array([105.0, 137.5, 0.0]); best = max(cams, key=lambda c: abs(c["C"][2]) / np.linalg.norm(c["C"] - O))
+    uu, vv, z = project(best, P); ih, iw = best["im"].shape[:2]; ok = (z > 0) & (uu >= 0) & (uu < iw - 1) & (vv >= 0) & (vv < ih - 1)
+    img = np.full((H * W, 3), 200, np.uint8); img[ok] = best["im"][vv[ok].astype(int), uu[ok].astype(int)]; img = img.reshape(H, W, 3)
+    cv2.imwrite(os.path.join(outdir, "top_view.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
+    gray = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY); sat = cv2.cvtColor(img, cv2.COLOR_BGR2HSV)[..., 1]
+    paper = np.percentile(gray[~inside], 85) if (~inside).sum() > 500 else np.percentile(gray, 90)
+    cand = (inside & (gray > .8 * paper) & (sat < 60)).astype(np.uint8)
+    cand = cv2.morphologyEx(cand, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
+    n, lab, st, cen = cv2.connectedComponentsWithStats(cand, 8); sug = []
+    for k in range(1, n):
+        a = st[k, cv2.CC_STAT_AREA] / ppm ** 2
+        if not 1.5 <= a <= 400: continue
+        mk = (lab == k).astype(np.uint8); ring = cv2.dilate(mk, np.ones((5, 5), np.uint8)).astype(bool)
+        if not inside[ring].all(): continue                     # touches the outline: not a hole
+        cnt = cv2.findContours(mk, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0][0]; per = cv2.arcLength(cnt, True)
+        if per == 0 or 4 * np.pi * a * ppm ** 2 / per ** 2 < .7: continue
+        sug.append(dict(x=round(float(x0 + cen[k][0] / ppm), 2), y=round(float(y0 + cen[k][1] / ppm), 2), d=round(float(2 * np.sqrt(a / np.pi)), 2), depth=None, auto=True))
+    # holes the carving already found: enclosed empty regions inside the footprint
+    from scipy import ndimage as ndi
+    holes_px = ndi.binary_fill_holes(inside) & ~inside; lh, nh = ndi.label(holes_px)
+    for k in range(1, nh + 1):
+        mk = (lh == k); a = mk.sum() / ppm ** 2
+        if a < 1.0 or a > 400: continue
+        yy, xx = np.nonzero(mk); cx_, cy_ = xx.mean() + .5, yy.mean() + .5
+        if any((s_["x"] - (x0 + cx_ / ppm)) ** 2 + (s_["y"] - (y0 + cy_ / ppm)) ** 2 < 4 for s_ in sug): continue
+        sug.append(dict(x=round(float(x0 + cx_ / ppm), 2), y=round(float(y0 + cy_ / ppm), 2), d=round(float(2 * np.sqrt(a / np.pi)), 2), depth=None, auto=True, found="carved"))
+    return dict(px_per_mm=ppm, x0=float(x0), y0=float(y0), w=W, h=H, suggestions=sug)
+
+
+def apply_holes(ctx, holes, outdir, log=print, max_height=None):
+    """Cut vertical holes (x, y, d mm, depth mm or None = through) out of the carved volume and re-mesh."""
+    vol = ctx["vol"].copy(); org, step = ctx["org"], ctx["step"]
+    xs = org[0] + (np.arange(vol.shape[0]) + .5) * step; ys = org[1] + (np.arange(vol.shape[1]) + .5) * step
+    for hole in holes:
+        x, y, d = float(hole["x"]), float(hole["y"]), float(hole["d"]); dep = hole.get("depth")
+        i = np.where(np.abs(xs - x) <= d / 2 + step)[0]; j = np.where(np.abs(ys - y) <= d / 2 + step)[0]
+        if not len(i) or not len(j): continue
+        sub = vol[i[0]:i[-1] + 1, j[0]:j[-1] + 1]; m = (xs[i][:, None] - x) ** 2 + (ys[j][None, :] - y) ** 2 <= (d / 2) ** 2
+        if dep is None: sub[m] = False
+        else:
+            tp = (vol.shape[2] - np.argmax(sub[:, :, ::-1], axis=2)); lo = np.maximum(0, tp - int(round(float(dep) / step)))
+            hz = np.arange(vol.shape[2])[None, None, :]; sub[m[:, :, None] & (hz >= lo[:, :, None]) & (hz < tp[:, :, None])] = False
+    if max_height:                       # flat object (e.g. a board): the carved height is only an upper bound, so cut at the real thickness
+        vol[:, :, int(np.ceil(float(max_height) / step)):] = False
+    verts, faces = mesh_from(vol, org, step); col = colours(ctx["cams"], verts, faces)
+    write_stl(os.path.join(outdir, "model_holes.stl"), verts, faces); write_ply(os.path.join(outdir, "model_holes.ply"), verts, faces, col); write_obj(os.path.join(outdir, "model_holes.obj"), verts, faces, col)
+    json.dump(dict(holes=holes, max_height=max_height), open(os.path.join(outdir, "holes.json"), "w"), indent=1)
+    ext = verts.max(0) - verts.min(0)
+    return dict(holes=len(holes), volume_cm3=round(float(vol.sum() * step ** 3 / 1000), 2), bbox_mm=[round(float(v), 2) for v in ext], triangles=int(len(faces)))
 
 
 def warnings(cams, rep):
