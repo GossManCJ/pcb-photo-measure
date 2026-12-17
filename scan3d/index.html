@@ -29,10 +29,11 @@ p.m{color:var(--mut)}
 </head><body>
 <div id="start" class="screen">
  <h1>3D scan: guided capture</h1>
- <p class="m">Put the object in the middle of your printed marker sheet. The six square tags tell the phone exactly where it is, like GPS for your camera, and also give true millimetre scale.</p>
+ <p class="m">Put the object in the middle of your printed marker sheet. The square tags around the edge tell the phone exactly where it is, like GPS for your camera, and also give true millimetre scale.</p>
  <p style="background:#e8b44a;color:#1b1305;border-radius:12px;padding:12px 14px;font-weight:700">Do NOT touch the object or the sheet while shooting. Move only the phone. If anything shifts, start over.</p>
  <ol><li>Tap <b>Start camera</b>.</li><li>Walk slowly round the object. A <b>dome</b> in the corner fills green as each angle is photographed.</li><li>Photos are taken <b>automatically</b> when you hold still at a new angle. Follow the blue slice.</li><li>Tap <b>Finish</b> and save the zip.</li></ol>
  <p class="m"><b>Tips:</b> print the sheet at 100% and keep it flat; use bright even light (no hard shadows); do not move the object; a dark or colourful object works best on the white paper; aim for 40+ photos with some from low angles and one from straight above.</p>
+ <div id="sheetpick" style="display:flex;gap:10px;align-items:center"><span class="m">Printed sheet:</span><button data-s="a4" aria-pressed="true">A4</button><button data-s="a3">A3</button></div>
  <button id="go" class="pri">Start camera</button>
  <button id="resume" hidden>Resume previous scan</button>
  <label class="btn">Or add photos you already took<input id="files" type="file" accept="image/*" multiple></label>
@@ -199,7 +200,7 @@ function gray(src,max){const sw=src.videoWidth||src.width,sh=src.videoHeight||sr
  return{g:DET.toGray(x.getImageData(0,0,w,h).data,w,h),w,h,k:sw/w};}
 function sheetCanvas(k,board){const c=document.createElement('canvas');c.width=SHEET.w*k;c.height=SHEET.h*k;const g=c.getContext('2d');g.scale(k,k);
  g.fillStyle='#f6f6f1';g.fillRect(0,0,SHEET.w,SHEET.h);g.fillStyle='#1d2b36';g.font='7px Inter,sans-serif';g.fillText('PCB / Planar calibration',20,22);
- g.font='3px Inter,sans-serif';g.fillText('A4 Print at 100%. Check both bars before use. Keep all six tags flat and visible.',20,31);
+ g.font='3px Inter,sans-serif';g.fillText('A4 Print at 100%. Check both bars before use. Keep the tags flat and visible.',20,31);
  for(const t of TAGS){const cs=(t.size||15)/6;g.fillStyle='#111';t.b.forEach((v,i)=>{if(v)g.fillRect(t.x+(i%6)*cs-.01,t.y+Math.floor(i/6)*cs-.01,cs+.02,cs+.02)})}
  g.strokeStyle='#222';g.lineWidth=.3;g.beginPath();g.moveTo(55,250);g.lineTo(155,250);g.moveTo(55,248);g.lineTo(55,252);g.moveTo(155,248);g.lineTo(155,252);
  g.moveTo(15,90);g.lineTo(15,190);g.moveTo(13,90);g.lineTo(17,90);g.moveTo(13,190);g.lineTo(17,190);g.stroke();
@@ -373,7 +374,7 @@ async function makeZip(files){const parts=[],cen=[];let off=0;const enc=new Text
  e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
  return new Blob([...parts,...cen,e.buffer],{type:'application/zip'})}
 function posesJson(){return JSON.stringify({format:'pcb-photo-measure-scan/1',units:'mm',
- sheet:{tags:TAGS.map(t=>({id:t.id,x:t.x,y:t.y,size:t.size||15})),dict:'DICT_4X4_50 ids 0-5',origin:'top-left of A4 sheet, x right, y down, z into the table',object_centre_mm:O},
+ sheet_id:sheetId,sheet:{sheet_id:sheetId,page_mm:[SHEET.w,SHEET.h],tags:TAGS.map(t=>({id:isNaN(+t.id)?t.id:+t.id,x:t.x,y:t.y,size:t.size||15,corners_mm:[[t.x,t.y],[t.x+(t.size||15),t.y],[t.x+(t.size||15),t.y+(t.size||15)],[t.x,t.y+(t.size||15)]]})),dict:'DICT_4X4_50',origin:'top-left of the sheet, x right, y down, z into the table',object_centre_mm:O},
  note:'cam_pos_mm and H are estimates from the marker sheet. f_px is a focal-length estimate (f_estimated=true when refined over several photos).',
  photos:ph.map(p=>({file:p.name,width:p.W,height:p.Hh,tags:p.n,fit_rms_mm:+p.rms.toFixed(3),cam_pos_mm:p.C.map(v=>+v.toFixed(2)),azimuth_deg:+p.az.toFixed(1),elevation_deg:+p.el.toFixed(1),distance_mm:+p.dist.toFixed(1),f_px:+p.f.toFixed(1),f_estimated:p.fEst,image_to_sheet_homography:p.H.map(v=>+v.toPrecision(9)),sharpness:+p.sharp.toFixed(2)}))},null,1)}
 function refit(){for(const p of ph){const q=poseFrom(p.H,p.W,p.Hh,true);Object.assign(p,{C:q.C,f:q.f,fEst:q.fEst,dist:q.dist,az:q.az,el:q.el,cell:cellOf(q.az,q.el)})}
@@ -387,6 +388,7 @@ async function finish(){camClose();refit();show('done_s');const z=await exportZi
  $('sum').innerHTML='<b>'+ph.length+' photos</b>, '+covered.size+' of '+CELLS.length+' angles covered ('+stats().join(' · ')+' by ring, low to top). Zip = '+(z.size/1048576).toFixed(1)+' MB.';
  const gaps=CELLS.map((c,i)=>covered.has(i)?'':'ring '+(c.ri+1)).filter(Boolean);$('gaps').textContent=gaps.length?'Missing: '+[...new Set(gaps)].join(', ')+'. Tap Back to camera to fill them.':'Every angle has a photo.';
  $('share').hidden=!(navigator.canShare&&navigator.canShare({files:[new File([z],'scan.zip',{type:'application/zip'})]}))}
+document.querySelectorAll('#sheetpick button').forEach(b=>b.onclick=()=>{if(ph.length&&!confirm('Photos taken on the other sheet size will not match. Start over with '+b.dataset.s.toUpperCase()+'?'))return;if(ph.length){ph.length=0;covered.clear();idbDo('clear');$('resume').hidden=true;ui()}useSheet(b.dataset.s)});
 $('go').onclick=camOpen;$('done').onclick=finish;$('back').onclick=()=>camOpen();$('auto').onclick=()=>{auto=!auto;$('auto').setAttribute('aria-pressed',auto);$('auto').textContent='Auto '+(auto?'on':'off')};
 $('shut').onclick=()=>shoot(true);
 $('files').onchange=async e=>{let ok=0,bad=0;$('startmsg').textContent='Checking photos…';for(const f of e.target.files){const r=await addBlob(f,f.name);r.ok?ok++:bad++;$('startmsg').textContent='Checked '+(ok+bad)+' ('+ok+' kept)…'}
@@ -414,6 +416,13 @@ function applyLayout(L){if(!L||!Array.isArray(L.tags)||!L.tags.length)return fal
  if(Array.isArray(L.centre)&&L.centre.length===3)L.centre.forEach((v,i)=>O[i]=+v);
  else if(Array.isArray(L.object_area_mm)&&L.object_area_mm.length===4){O[0]=(L.object_area_mm[0]+L.object_area_mm[2])/2;O[1]=(L.object_area_mm[1]+L.object_area_mm[3])/2;O[2]=0}
  dropWorker();return true}
+const SHEETS={"a4":{"page":[210.0,297.0],"area":[34.0,34.0,176.0,263.0],"size":22.0,"tags":[[0,16.0,8.0],[1,42.0,8.0],[2,68.0,8.0],[3,94.0,8.0],[4,120.0,8.0],[5,146.0,8.0],[6,172.0,8.0],[7,8.0,34.0],[8,180.0,34.0],[9,8.0,60.0],[10,180.0,60.0],[11,8.0,86.0],[12,180.0,86.0],[13,8.0,112.0],[14,180.0,112.0],[15,8.0,138.0],[16,180.0,138.0],[17,8.0,164.0],[18,180.0,164.0],[19,8.0,190.0],[20,180.0,190.0],[21,8.0,216.0],[22,180.0,216.0],[23,16.0,267.0],[24,42.0,267.0],[25,68.0,267.0],[26,94.0,267.0],[27,120.0,267.0],[28,146.0,267.0],[29,172.0,267.0]]},"a3":{"page":[297.0,420.0],"area":[48.086,48.086,248.914,371.914],"size":31.114285714285717,"tags":[[0,22.629,11.314],[1,59.4,11.314],[2,96.171,11.314],[3,132.943,11.314],[4,169.714,11.314],[5,206.486,11.314],[6,243.257,11.314],[7,11.314,48.086],[8,254.571,48.086],[9,11.314,84.857],[10,254.571,84.857],[11,11.314,121.629],[12,254.571,121.629],[13,11.314,158.4],[14,254.571,158.4],[15,11.314,195.171],[16,254.571,195.171],[17,11.314,231.943],[18,254.571,231.943],[19,11.314,268.714],[20,254.571,268.714],[21,11.314,305.486],[22,254.571,305.486],[23,22.629,377.571],[24,59.4,377.571],[25,96.171,377.571],[26,132.943,377.571],[27,169.714,377.571],[28,206.486,377.571],[29,243.257,377.571]]}};   // from marker-sheet/sheet_a4.json and sheet_a3.json (DICT_4X4_50 ids 0-29)
+let sheetId='a4';
+function useSheet(id){const S=SHEETS[id];if(!S)return;sheetId=id;try{localStorage.setItem('scan3d.sheet',id)}catch(e){}
+ applyLayout({dictionary:'DICT_4X4_50',page_mm:S.page,object_area_mm:S.area,tags:S.tags.map(([i,x,y])=>({id:i,x,y,size_mm:S.size}))});
+ document.querySelectorAll('#sheetpick button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===id))}
+let saved=null;try{saved=localStorage.getItem('scan3d.sheet')}catch(e){}
+useSheet(SHEETS[saved]?saved:'a4');
 (async()=>{const q=new URLSearchParams(location.search).get('layout');
  for(const u of[q,'layout.json'])if(u){try{const r=await fetch(u);if(r.ok&&applyLayout(await r.json()))break}catch(e){}}})();
 $('dome').width=$('dome').height=260;ui();

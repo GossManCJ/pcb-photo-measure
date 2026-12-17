@@ -6,7 +6,7 @@ const {chromium}=require('playwright');const path=require('path');
  await pg.goto('file://'+path.resolve(__dirname,'../scan3d/index.html'));
  const res=await pg.evaluate(async()=>{
   const T=window.__t,k=6,src=T.sheetCanvas(k),sd=src.getContext('2d').getImageData(0,0,src.width,src.height).data,SW=src.width,SH=src.height;
-  const O=[105,137.5,0],W=1600,Hh=1200,F=1500,out=[];
+  const O=T.O,W=1600,Hh=1200,F=1500,out=[];
   const nrm=v=>{const l=Math.hypot(...v);return v.map(x=>x/l)},cr=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
   function render(az,el,dist,roll){
    const d=[Math.cos(el*Math.PI/180)*Math.cos(az*Math.PI/180),Math.cos(el*Math.PI/180)*Math.sin(az*Math.PI/180),-Math.sin(el*Math.PI/180)];
