@@ -1,33 +1,28 @@
 <!DOCTYPE html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#eef4f7">
 <title>Measure and 3D scan: start here</title>
-<style>
-:root{color-scheme:dark;--bg:#06261a;--pan:#0a3324;--ln:#1f5c43;--ink:#eef6f0;--mut:#a7c6b4;--gold:#e8b44a;--cyan:#59d4ff}
-*{box-sizing:border-box;margin:0}body{background:var(--bg);color:var(--ink);font:17px/1.55 system-ui,Inter,sans-serif;padding:20px max(16px,env(safe-area-inset-right)) 48px;max-width:720px;margin:auto}
-h1{font-size:28px;margin:8px 0 4px}h2{font-size:20px;margin:0 0 6px}p{color:var(--mut)}b{color:var(--ink)}
-.card{background:var(--pan);border:1px solid var(--ln);border-radius:16px;padding:16px;margin:16px 0}
-.btn{display:flex;min-height:52px;align-items:center;justify-content:center;border-radius:12px;font-weight:700;text-decoration:none;margin-top:10px;background:var(--gold);color:#1b1305;padding:0 16px;text-align:center}
-.btn.s{background:#0e3f2d;color:var(--ink);border:1px solid var(--ln)}ol{padding-left:22px;color:var(--mut);display:grid;gap:4px}
-.n{display:inline-grid;place-items:center;width:26px;height:26px;border-radius:50%;background:var(--gold);color:#1b1305;font-weight:700;font-size:14px;margin-right:6px}
-</style></head><body>
+<style>*{box-sizing:border-box;margin:0}body{font:16px/1.55 system-ui,sans-serif;padding:20px max(16px,env(safe-area-inset-right)) 48px;max-width:720px;margin:auto}h1{font-size:26px;margin:6px 0 8px}p{color:var(--mut)}ol{padding-left:22px;color:var(--mut);display:grid;gap:6px;margin:6px 0}.card{margin:18px 0}.btn{display:flex;align-items:center;justify-content:center;margin-top:12px;text-decoration:none;text-align:center;padding:0 16px}</style>
+<link rel="stylesheet" href="../hud.css?v=1"></head><body>
+<div class="top"><span class="pulse"></span>Photo measure // system ready<i></i></div>
 <h1>Measure and 3D scan</h1>
-<p>Get exact millimetre measurements and 3D models of a PCB, a computer mouse or any small object using your phone and a printed sheet.</p>
+<p class="lead">Get exact millimetre measurements and 3D models of a PCB, a computer mouse or any small object using your phone and a printed sheet.</p>
+<div class="scanbar"></div>
 
-<div class="card"><h2><span class="n">0</span>Print the marker sheet (once)</h2>
+<div class="card"><h2><span class="n">00</span>Print the marker sheet (once)</h2>
 <p>Print on A4 at <b>100% / actual size</b> (no "fit to page"), then check that the two 100 mm bars measure 100 mm with a ruler. Stick it flat on a board or table. Everything depends on this sheet: it gives scale and tells the phone where it is.</p>
 <a class="btn s" href="../marker-sheet.pdf">Open the marker sheet (PDF)</a></div>
 
-<div class="card"><h2><span class="n">1</span>3D scan an object</h2>
+<div class="card"><h2><span class="n">01</span>3D scan an object</h2>
 <ol><li>Put the object in the middle of the sheet.</li><li>Open the scan page on your phone and walk slowly around. The green dome shows which angles are done; follow the blue slice. Photos are taken automatically.</li><li>Tap Finish and save the zip.</li></ol>
 <a class="btn" href="../scan3d/">Open the 3D scan page (phone)</a></div>
 
-<div class="card"><h2><span class="n">2</span>Turn the scan into a 3D model (Windows PC)</h2>
+<div class="card"><h2><span class="n">02</span>Turn the scan into a 3D model (Windows PC)</h2>
 <ol><li>Download and double-click <b>Scan3D.exe</b>. Windows may warn it is unrecognised: choose More info, then Run anyway. If a firewall box appears, allow it.</li><li>Drop the zip on the page that opens. Or, on your phone (same Wi-Fi), open the address the page shows and choose the zip.</li><li>Wait. You get the size in mm and the 3D files (STL, OBJ, PLY). The detailed model downloads a free tool (COLMAP, about 400 MB) once and needs an NVIDIA graphics card.</li></ol>
 <a class="btn" href="https://github.com/GossManCJ/pcb-photo-measure/releases/download/scan3d-latest/Scan3D.exe">Download Scan3D.exe</a></div>
 
-<div class="card"><h2><span class="n">3</span>Quick: measure a PCB from one photo</h2>
+<div class="card"><h2><span class="n">03</span>Quick: measure a PCB from one photo</h2>
 <p>One top-down photo of the board on the sheet gives length, width, hole sizes and distances, with colour checks that tell you if the photo is good enough.</p>
 <a class="btn s" href="../">Open the PCB measure page</a></div>
 
-<p style="font-size:14px">Accuracy depends on a flat, correctly printed sheet, sharp photos and even light. The detail you get is reported with every scan, with tips on what to retake.</p>
+<p class="fine">Accuracy depends on a flat, correctly printed sheet, sharp photos and even light. The detail you get is reported with every scan, with tips on what to retake.</p>
 </body></html>

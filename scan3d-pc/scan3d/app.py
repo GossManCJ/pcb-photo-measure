@@ -6,11 +6,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 WORK = os.path.join(tempfile.gettempdir(), "scan3d_runs"); os.makedirs(WORK, exist_ok=True)
 JOBS = {}
 PAGE = """<!doctype html><meta charset=utf-8><title>Scan3D</title><meta name=viewport content="width=device-width,initial-scale=1">
-<style>body{font:16px system-ui;background:#06261a;color:#eef6f0;margin:0;display:grid;place-items:center;min-height:100vh}
-#d{border:3px dashed #3ddc84;border-radius:18px;padding:36px 26px;text-align:center;max-width:720px;width:92%;margin:16px}
-.big{font-size:34px;font-weight:700;color:#3ddc84}a{color:#59d4ff}pre{text-align:left;background:#0003;padding:10px;border-radius:8px;max-height:200px;overflow:auto;font-size:13px}
-.w{color:#ffc53d}img{max-width:100%;border-radius:8px}input[type=file]{display:none}label.b{cursor:pointer;display:inline-block;background:#e8b44a;color:#1b1305;font-weight:700;padding:14px 22px;border-radius:12px;margin:8px}
-select{font-size:16px;padding:8px;border-radius:8px;background:#0a3324;color:#eef6f0;border:1px solid #1f5c43}.m{color:#a7c6b4;font-size:14px}</style>
+<style>*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#eef4f7 linear-gradient(#d3e2e8 1px,transparent 1px) 0 0/48px 48px;color:#0a2230;margin:0;display:grid;place-items:center;min-height:100vh}
+#d{position:relative;background:#fffc;border:1px solid #9fbac6;padding:36px 26px;text-align:center;max-width:720px;width:92%;margin:16px;box-shadow:inset 0 0 0 1px #fff,0 0 40px -18px #00b8e6}
+#d::before{content:"SCAN3D // DROP ZONE";display:block;font:500 11px ui-monospace,Consolas,monospace;letter-spacing:.24em;color:#0079a1;margin-bottom:14px}
+#d::after{content:"";position:absolute;left:0;top:0;height:2px;width:30%;background:linear-gradient(90deg,transparent,#00b8e6,transparent);animation:s 4s linear infinite}
+@keyframes s{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
+.big{font:300 30px ui-monospace,Consolas,monospace;color:#0079a1;letter-spacing:.02em;margin:8px 0}a{color:#0079a1}pre{text-align:left;background:#0a22300d;border-left:2px solid #0079a1;padding:10px;max-height:200px;overflow:auto;font-size:13px}
+.w{color:#b86e00}img{max-width:100%}input[type=file]{display:none}label.b{cursor:pointer;display:inline-block;background:#0079a1;color:#fff;font:500 13px ui-monospace,Consolas,monospace;letter-spacing:.1em;text-transform:uppercase;padding:16px 22px;margin:8px;box-shadow:0 0 18px -4px #00b8e6}
+select{font:14px ui-monospace,Consolas,monospace;padding:10px;background:#fff;color:#0a2230;border:1px solid #9fbac6}.m{color:#4a6776;font-size:14px}</style>
 <div id=d><div id=t><b style="font-size:22px">Drop the scan .zip from your phone here</b></div>
 <label class=b>Choose zip or photos<input id=f type=file multiple></label>
 <p>Detail: <select id=q><option value=balanced>Balanced (about 10 min)</option><option value=fast>Fast (about 5 min)</option><option value=best>Best (20+ min)</option><option value=off>Quick model only (1 min)</option></select></p>
