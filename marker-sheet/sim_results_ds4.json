@@ -1,0 +1,78 @@
+{
+ "old_6tag_15mm": {
+  "10": {
+   "mean_tags": 0.08333333333333333,
+   "min_tags": 0,
+   "pose_ok": 0.08333333333333333,
+   "pos_err_mm": 867.9141668082398
+  },
+  "15": {
+   "mean_tags": 1.75,
+   "min_tags": 0,
+   "pose_ok": 0.75,
+   "pos_err_mm": 11.730889982449755
+  },
+  "20": {
+   "mean_tags": 3.0,
+   "min_tags": 2,
+   "pose_ok": 1.0,
+   "pos_err_mm": 2.7477284034826637
+  },
+  "25": {
+   "mean_tags": 3.5833333333333335,
+   "min_tags": 1,
+   "pose_ok": 1.0,
+   "pos_err_mm": 1.1604196195040675
+  },
+  "30": {
+   "mean_tags": 4.0,
+   "min_tags": 2,
+   "pose_ok": 1.0,
+   "pos_err_mm": 1.3141164932580909
+  },
+  "45": {
+   "mean_tags": 5.5,
+   "min_tags": 5,
+   "pose_ok": 1.0,
+   "pos_err_mm": 1.2497959499927331
+  }
+ },
+ "new_ring_22mm": {
+  "10": {
+   "mean_tags": 9.25,
+   "min_tags": 6,
+   "pose_ok": 1.0,
+   "pos_err_mm": 2.373557624590462
+  },
+  "15": {
+   "mean_tags": 17.0,
+   "min_tags": 10,
+   "pose_ok": 1.0,
+   "pos_err_mm": 0.5679038613964973
+  },
+  "20": {
+   "mean_tags": 22.083333333333332,
+   "min_tags": 16,
+   "pose_ok": 1.0,
+   "pos_err_mm": 0.7029065419694234
+  },
+  "25": {
+   "mean_tags": 25.25,
+   "min_tags": 20,
+   "pose_ok": 1.0,
+   "pos_err_mm": 0.44066743632838135
+  },
+  "30": {
+   "mean_tags": 27.25,
+   "min_tags": 26,
+   "pose_ok": 1.0,
+   "pos_err_mm": 0.5358152074081146
+  },
+  "45": {
+   "mean_tags": 29.416666666666668,
+   "min_tags": 26,
+   "pose_ok": 1.0,
+   "pos_err_mm": 0.3343249387210594
+  }
+ }
+}
