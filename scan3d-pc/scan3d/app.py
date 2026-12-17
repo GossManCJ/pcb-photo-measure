@@ -16,7 +16,7 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Scan3D</title><meta name=vie
 select{font:14px ui-monospace,Consolas,monospace;padding:10px;background:#fff;color:#0a2230;border:1px solid #9fbac6}.m{color:#4a6776;font-size:14px}</style>
 <div id=d><div id=t><b style="font-size:22px">Drop the scan .zip from your phone here</b></div>
 <label class=b>Choose zip or photos<input id=f type=file multiple></label>
-<p>Detail: <select id=q><option value=fast>Fast (about 4 min)</option><option value=balanced>Balanced (20+ min)</option><option value=best>Best (much slower)</option><option value=off>Quick model only (under 1 min)</option></select></p>
+<p>Detail: <select id=q><option value=fast>Fast (about 4 min, recommended)</option><option value=balanced>Balanced (about 17 min)</option><option value=best>Best (much slower)</option><option value=off>Quick model only (under 1 min)</option></select></p>
 <p class=m id=lan></p><div id=r></div><div id=holes hidden></div></div>
 <script>
 const f=document.getElementById('f'),d=document.getElementById('d'),r=document.getElementById('r'),t=document.getElementById('t'),q=document.getElementById('q');
