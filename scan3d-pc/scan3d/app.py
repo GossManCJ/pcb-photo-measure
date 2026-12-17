@@ -266,6 +266,18 @@ def _listening_pids(port):
     except Exception: return []
 
 
+def _wait_free(port, secs):
+    """Poll every 0.1 s until nothing accepts connections on the port."""
+    import socket; t = time.time()
+    while time.time() - t < secs:
+        k = socket.socket(); k.settimeout(0.3)
+        try: k.connect(("127.0.0.1", port))
+        except OSError: return True
+        finally: k.close()
+        time.sleep(0.1)
+    return False
+
+
 def take_over(port):
     """Something already uses our port. If it is an older Scan3D, ask it to quit, and if it will not, end it. Returns True when it was an older Scan3D."""
     import urllib.request
@@ -279,10 +291,10 @@ def take_over(port):
     print("An older Scan3D is still running. Replacing it...")
     try: urllib.request.urlopen(urllib.request.Request(f"{sch}://127.0.0.1:{port}/shutdown", data=b"", method="POST"), timeout=2, **kw).read()
     except Exception: pass
-    time.sleep(1.2)
-    for pid in _listening_pids(port):
-        if pid != os.getpid(): subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=0x08000000)
-    time.sleep(1.0)
+    if not _wait_free(port, 4):
+        for pid in _listening_pids(port):
+            if pid != os.getpid(): subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=_NOWIN)
+        _wait_free(port, 4)
     return True
 
 
