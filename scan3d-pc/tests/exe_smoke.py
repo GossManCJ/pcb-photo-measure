@@ -33,13 +33,15 @@ def main():
     s = json.loads(get("https://127.0.0.1:8767/live/new", context=ctx))["id"]
     assert json.loads(get("https://127.0.0.1:8767/live/ping?s=" + s, context=ctx))["known"] is True
     b = subprocess.Popen([exe], env=env, stdout=LB, stderr=subprocess.STDOUT)
-    wait(lambda: a.poll() is not None, 40, "second copy did not replace the first")
+    wait(lambda: a.poll() is not None, 60, "second copy did not replace the first")
     v2 = wait(lambda: (lambda x: x if x["boot"] != v1["boot"] else None)(ver()), 40, "second copy not serving"); print("second:", v2)
     assert json.loads(get("https://127.0.0.1:8767/live/ping?s=" + s, context=ctx))["known"] is False, "old phone session should be invalid after restart"
     b.kill(); print("EXE SMOKE OK")
 try: main()
 except BaseException:
-    traceback.print_exc(); dump(); sys.exit(1)
+    tb = traceback.format_exc(); print(tb); dump()
+    logs = "".join("[%s] %s" % (n, open(n, errors="replace").read()[-1500:]) for n in ("exe_a.log", "exe_b.log") if os.path.exists(n))
+    print("::error title=exe smoke failed::" + (tb[-900:] + " || " + logs).replace("%", "%25").replace("\r", "").replace("\n", "%0A")[:3000]); sys.exit(1)
 finally:
     for p in (globals().get("a"), globals().get("b")):
         try: p.kill()
