@@ -1,0 +1,25 @@
+name: Build Scan3D.exe
+on:
+  workflow_dispatch:
+  push:
+    paths: ["scan3d-pc/**", ".github/workflows/build-scan3d.yml"]
+permissions: {contents: write}
+jobs:
+  win:
+    runs-on: windows-latest
+    defaults: {run: {working-directory: scan3d-pc}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt pyinstaller
+      - run: pyinstaller --onefile --name Scan3D --collect-all skimage --collect-submodules scipy Scan3D.py
+      - uses: actions/upload-artifact@v4
+        with: {name: Scan3D-windows, path: scan3d-pc/dist/Scan3D.exe}
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: scan3d-latest
+          name: Scan3D for Windows (latest)
+          body: Download Scan3D.exe, double-click, drop the zip from the phone scan page onto the page that opens.
+          files: scan3d-pc/dist/Scan3D.exe
