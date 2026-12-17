@@ -142,7 +142,7 @@ def run_dense(cams, ctx, outdir, log, work=None, mode="balanced"):
     root = work or os.path.join(outdir, "colmap_work"); shutil.rmtree(root, ignore_errors=True); os.makedirs(root)
     write_workspace(cams, root, log)
     dense = os.path.join(root, "dense")
-    sh(colmap, ["image_undistorter", "--image_path", "images", "--input_path", "sparse_manual", "--output_path", "dense", "--output_type", "COLMAP"], log, cwd=root)
+    sh(colmap, ["image_undistorter", "--image_path", "images", "--input_path", "sparse_manual", "--output_path", "dense", "--output_type", "COLMAP", "--max_image_size", str(size)], log, cwd=root)
     nb = neighbours(cams, nsrc)
     with open(os.path.join(dense, "stereo", "patch-match.cfg"), "w") as f:
         for c, n in zip(cams, nb): f.write(c["file"] + "\n" + ", ".join(cams[j]["file"] for j in n) + "\n")
