@@ -30,7 +30,7 @@ for(;;){const j=await (await fetch('/s/'+id)).json();t.innerHTML='<b style="font
  if(j.rep){const q=j.rep,u=(a,b,c)=>a+' x '+b+' x '+c+' mm';h='<p class=m>width x length x height</p><div class=big>'+u(q.bbox_x_mm,q.bbox_y_mm,q.height_mm)+'</div><p>quick model from '+q.photos_used+' photos, volume '+q.volume_cm3+' cm3</p>'
   +(q.detailed_height_mm?'<div class=big>Detailed: '+u(q.detailed_bbox_x_mm,q.detailed_bbox_y_mm,q.detailed_height_mm)+'</div>':'')
   +(q.warnings&&q.warnings.length?'<p class=w><b>To improve:</b><br>'+q.warnings.join('<br>')+'</p>':'')+'<p class=m>'+q.caveats.join('<br>')+'</p>'
-  +'<img src="/f/'+id+'/mask_example.jpg"><p class=m>Red = what was treated as the object in one photo.</p><p><a href="/f/'+id+'/result.zip"><b>Download 3D models (STL, OBJ, PLY) + report</b></a></p>'+h}
+  +'<img src="/f/'+id+'/diag_masks.jpg"><p class=m>One tile per photo: red = what was treated as the object, number = agreement with the other photos (low = object moved).</p><img src="/f/'+id+'/mask_example.jpg" hidden><p><a href="/f/'+id+'/result.zip"><b>Download 3D models (STL, OBJ, PLY) + report</b></a></p>'+'<p class=m>Something looks wrong? <a href="/f/'+id+'/diagnostic.zip">Download a small diagnostic file</a> (no photos) and send it.</p>'+h}
  r.innerHTML=h;if(j.rep&&j.rep.top_view&&!document.getElementById('tv'))mountHoles(id,j.rep.top_view);if(j.done)break;await new Promise(x=>setTimeout(x,1500))}}
 
 function mountHoles(id,tv){const H=document.getElementById('holes');H.hidden=false;let list=tv.suggestions.map(s=>({x:s.x,y:s.y,d:s.d,depth:null}));
@@ -71,6 +71,8 @@ def work(jid, items, mode):
             log("Detailed model skipped: " + str(e)[:500]); rep["detailed_error"] = str(e)[:500]
     except Exception as e:
         j["error"] = f"{type(e).__name__}: {e}"; j["log"].append(traceback.format_exc()[-600:])
+    try: open(os.path.join(WORK, jid, "out", "log.txt"), "w", encoding="utf-8").write("\n".join(j["log"]))
+    except Exception: pass
     j["done"] = True
 
 
@@ -87,6 +89,13 @@ class H(BaseHTTPRequestHandler):
             _, _, rid, name = p.split("/", 3)
             if not rid.isalnum() or "/" in name or ".." in name: return self._send(404, b"", "text/plain")
             out = os.path.join(WORK, rid, "out")
+            if name == "diagnostic.zip":      # small bundle to send for troubleshooting: log, report, mask montage, top view (no photos)
+                b = io.BytesIO()
+                with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+                    for n in ("log.txt", "report.json", "diag_masks.jpg", "top_view.jpg", "mask_example.jpg"):
+                        if os.path.isfile(os.path.join(out, n)): z.write(os.path.join(out, n), n)
+                    if rid in JOBS: z.writestr("job_log_live.txt", "\n".join(JOBS[rid]["log"]))
+                return self._send(200, b.getvalue(), "application/zip")
             if name == "result.zip":
                 b = io.BytesIO()
                 with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
