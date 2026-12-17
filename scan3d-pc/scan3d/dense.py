@@ -84,7 +84,7 @@ def neighbours(cams, k=8):
     return out
 
 
-def recon_obj(): return np.array([105.0, 137.5, 0.0])
+def recon_obj(): return recon.obj_centre()
 
 
 PLY_T = {"char": "i1", "int8": "i1", "uchar": "u1", "uint8": "u1", "short": "<i2", "int16": "<i2", "ushort": "<u2", "uint16": "<u2",

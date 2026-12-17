@@ -37,8 +37,8 @@ def find_tags(gray):
                 for q, i in zip(c, ids.ravel()):
                     if int(i) < 30 and int(i) not in out: out[int(i)] = q.reshape(4, 2).astype(np.float32)
             if len(out) >= 4: break
-    recon.auto_layout(out)
-    return {i: q for i, q in out.items() if i in recon.CORNERS}
+    if sum(i >= 6 for i in out) >= 2 and recon.SHEET.get('name') == 'legacy': recon.use_sheet('a4')   # only the 30-tag ring sheet has ids 6+
+    return {i: q for i, q in out.items() if i in recon.SHEET['tags']}
 
 
 def pose(tags, w, h, f_hint=None):
@@ -68,10 +68,10 @@ def pose(tags, w, h, f_hint=None):
                 else: lo = a; best = sb if sb[0] < best[0] else best
     if not best: return None
     e, r, t, f = best
-    R, _ = cv2.Rodrigues(r); C = (-R.T @ t).ravel(); O = recon.CENTER; v = C - O; d = float(np.linalg.norm(v))
+    R, _ = cv2.Rodrigues(r); C = (-R.T @ t).ravel(); O = recon.obj_centre(); v = C - O; d = float(np.linalg.norm(v))
     if C[2] > 0: return None                                            # camera must be above the paper (z<0)
     az = math.degrees(math.atan2(v[1], v[0])) % 360; el = math.degrees(math.asin(min(1, abs(v[2]) / d)))
-    cen = cv2.projectPoints(recon.CENTER.reshape(1, 3), r, t, np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.0]]), None)[0].ravel()
+    cen = cv2.projectPoints(recon.obj_centre().reshape(1, 3), r, t, np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.0]]), None)[0].ravel()
     return dict(az=az, el=el, dist=d, C=C.tolist(), f=float(f), err=float(e), obj=[float(cen[0] / w - .5), float(cen[1] / h - .5)])
 
 
