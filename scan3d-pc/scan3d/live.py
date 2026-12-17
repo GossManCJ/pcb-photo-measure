@@ -8,7 +8,6 @@ from . import recon
 RINGS = [dict(lo=15, hi=35, n=12), dict(lo=35, hi=55, n=12), dict(lo=55, hi=75, n=8), dict(lo=75, hi=90, n=1)]
 CELLS = [dict(ri=ri, k=k, az=(k + .5) * 360 / r["n"] if r["n"] > 1 else 0, el=(r["lo"] + r["hi"]) / 2 if r["n"] > 1 else 90)
          for ri, r in enumerate(RINGS) for k in range(r["n"])]
-O = np.array([105.0, 137.5, 0.0])      # middle of the sheet, where the object sits
 SESSIONS = {}
 _det = None
 _det_lock = threading.Lock()
@@ -36,9 +35,10 @@ def find_tags(gray):
             c, ids, _ = detector().detectMarkers(g)
             if ids is not None:
                 for q, i in zip(c, ids.ravel()):
-                    if int(i) in recon.TL and int(i) not in out: out[int(i)] = q.reshape(4, 2).astype(np.float32)
+                    if int(i) < 30 and int(i) not in out: out[int(i)] = q.reshape(4, 2).astype(np.float32)
             if len(out) >= 4: break
-    return out
+    recon.auto_layout(out)
+    return {i: q for i, q in out.items() if i in recon.CORNERS}
 
 
 def pose(tags, w, h, f_hint=None):
@@ -68,10 +68,10 @@ def pose(tags, w, h, f_hint=None):
                 else: lo = a; best = sb if sb[0] < best[0] else best
     if not best: return None
     e, r, t, f = best
-    R, _ = cv2.Rodrigues(r); C = (-R.T @ t).ravel(); v = C - O; d = float(np.linalg.norm(v))
+    R, _ = cv2.Rodrigues(r); C = (-R.T @ t).ravel(); O = recon.CENTER; v = C - O; d = float(np.linalg.norm(v))
     if C[2] > 0: return None                                            # camera must be above the paper (z<0)
     az = math.degrees(math.atan2(v[1], v[0])) % 360; el = math.degrees(math.asin(min(1, abs(v[2]) / d)))
-    cen = cv2.projectPoints(O.reshape(1, 3), r, t, np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.0]]), None)[0].ravel()
+    cen = cv2.projectPoints(recon.CENTER.reshape(1, 3), r, t, np.array([[f, 0, w / 2], [0, f, h / 2], [0, 0, 1.0]]), None)[0].ravel()
     return dict(az=az, el=el, dist=d, C=C.tolist(), f=float(f), err=float(e), obj=[float(cen[0] / w - .5), float(cen[1] / h - .5)])
 
 

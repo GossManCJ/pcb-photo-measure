@@ -15,9 +15,37 @@ WORK = (12.0, 38.0, 198.0, 246.0)          # x0,y0,x1,y1: where the object may s
 BARS = [(10, 86, 20, 194), (52, 246, 158, 254)]   # printed 100 mm rulers (x0,y0,x1,y1)
 
 
+def _classic():
+    return {i: np.array([[x, y, 0], [x + S, y, 0], [x + S, y + S, 0], [x, y + S, 0]], np.float32) for i, (x, y) in TL.items()}
+
+
+def _ring30():
+    import sys
+    base = os.path.join(getattr(sys, "_MEIPASS", os.path.dirname(__file__)), "sheets", "ring30_a4.json") if hasattr(sys, "_MEIPASS") else os.path.join(os.path.dirname(__file__), "sheets", "ring30_a4.json")
+    j = json.load(open(base))
+    return {t["id"]: np.array(t["corners_mm"], np.float32) for t in j["tags"]}, tuple(j["object_area_mm"])
+
+
+CLASSIC_WORK = WORK; CLASSIC_BARS = BARS
+CORNERS = _classic(); LAYOUT = "classic"; CENTER = np.array([105.0, 137.5, 0.0])
+
+
+def set_layout(name):
+    """'classic' = 6 tags of 15 mm; 'ring30' = 30 tags of 22 mm around the edge (marker-sheet/sheet_a4.json)."""
+    global CORNERS, WORK, BARS, LAYOUT, CENTER
+    if name == "ring30": CORNERS, WORK = _ring30(); BARS = []
+    else: CORNERS, WORK, BARS = _classic(), CLASSIC_WORK, CLASSIC_BARS
+    LAYOUT = name; CENTER = np.array([(WORK[0] + WORK[2]) / 2, (WORK[1] + WORK[3]) / 2, 0.0])
+
+
+def auto_layout(ids):
+    """Two or more tag ids of 6+ can only come from the 30-tag sheet."""
+    if sum(int(i) >= 6 for i in ids) >= 2 and LAYOUT != "ring30": set_layout("ring30")
+    return LAYOUT
+
+
 def corners(i):
-    x, y = TL[i]
-    return np.array([[x, y, 0], [x + S, y, 0], [x + S, y + S, 0], [x, y + S, 0]], np.float32)
+    return CORNERS[i]
 
 
 def load_images(paths_or_blobs, log=print, max_side=3000):
@@ -39,7 +67,7 @@ def detect(im):
     obj, img = [], []
     if ids is not None:
         for q, i in zip(c, ids.ravel()):
-            if int(i) in TL:
+            if int(i) in CORNERS:
                 obj.append(corners(int(i))); img.append(q.reshape(4, 2).astype(np.float32))
     return (np.concatenate(obj), np.concatenate(img), len(obj)) if obj else (None, None, 0)
 
@@ -80,8 +108,8 @@ def segment(cam):
         P = np.array([[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]], np.float32)
         return cv2.projectPoints(P, rvec, t, K, dist)[0].reshape(-1, 2).astype(np.int32)
     valid = np.zeros((h, w), np.uint8); cv2.fillConvexPoly(valid, poly(*WORK), 1)
-    for i in TL:
-        x, y = TL[i]; cv2.fillConvexPoly(valid, poly(x - 4, y - 4, x + S + 4, y + S + 4), 0)
+    for c in CORNERS.values():
+        x0, y0 = c[:, 0].min(), c[:, 1].min(); x1, y1 = c[:, 0].max(), c[:, 1].max(); cv2.fillConvexPoly(valid, poly(x0 - 4, y0 - 4, x1 + 4, y1 + 4), 0)
     for b in BARS: cv2.fillConvexPoly(valid, poly(*b), 0)
     hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV); gray = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
     ring = valid.astype(bool)
@@ -213,6 +241,11 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None):
     """images: list of (name, jpeg bytes). Writes mesh files + report.json to outdir."""
     os.makedirs(outdir, exist_ok=True)
     log("Reading photos…"); ims = load_images(images, log)
+    det0 = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(DICT), cv2.aruco.DetectorParameters()); seen = set()
+    for _, im in ims[:8]:
+        _c, _i, _ = det0.detectMarkers(cv2.cvtColor(im, cv2.COLOR_BGR2GRAY))
+        if _i is not None: seen |= {int(v) for v in _i.ravel()}
+    if auto_layout(seen) != "classic": log("Using the 30-tag ring sheet.")
     log(f"Finding the marker sheet in {len(ims)} photos…"); cams, rms = calibrate(ims, log)
     log("Separating object from paper…")
     masks = [segment(c) for c in cams]
