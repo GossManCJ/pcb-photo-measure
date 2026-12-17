@@ -106,8 +106,7 @@ def project(cam, P):
     return u, v, z
 
 
-def carve(cams, masks, box, step, hmax, log=print, tol=1):
-    """Voxel grid in 'up' coordinates (x,y,h); returns bool volume and (x0,y0) origin."""
+def carve_counts(cams, masks, box, step, hmax):
     x0, y0, x1, y1 = box
     xs = np.arange(x0, x1, step) + step / 2; ys = np.arange(y0, y1, step) + step / 2; hs = np.arange(0, hmax, step) + step / 2
     gx, gy, gh = np.meshgrid(xs, ys, hs, indexing="ij")
@@ -121,9 +120,31 @@ def carve(cams, masks, box, step, hmax, log=print, tol=1):
         uu = np.clip(ui, 0, w - 1); vv = np.clip(vi, 0, h - 1)
         val = ins & valid[vv, uu]
         valid_n += val; miss += val & ~fg[vv, uu]
+    return P, valid_n, miss, gx.shape, (xs[0] - step / 2, ys[0] - step / 2)
+
+
+def carve(cams, masks, box, step, hmax, log=print, tol=1):
+    """Voxel grid in 'up' coordinates (x,y,h); returns bool volume, origin, points, keep."""
+    P, valid_n, miss, shape, org = carve_counts(cams, masks, box, step, hmax)
     keep = (valid_n >= max(4, len(cams) // 3)) & (miss <= tol)
-    vol = keep.reshape(gx.shape)
-    return vol, (xs[0] - step / 2, ys[0] - step / 2), P, keep
+    return keep.reshape(shape), org, P, keep
+
+
+def photo_consistency(cams, masks, box, step, hmax):
+    """Per-photo agreement with the majority shape. A photo taken after the object was moved or bumped disagrees with the rest.
+    Returns IoU between each photo's object mask and the projection of the majority-vote hull."""
+    P, valid_n, miss, shape, org = carve_counts(cams, masks, box, step, hmax)
+    cand = ((valid_n >= max(4, len(cams) // 3)) & (miss <= 0.15 * valid_n)).reshape(shape)
+    if not cand.any(): return None
+    cand = keep_largest(cand).ravel(); Pc = P[cand]
+    out = []
+    for cam, (valid, fg) in zip(cams, masks):
+        h, w = fg.shape; u, v, z = project(cam, Pc); ok = (z > 0) & (u >= 0) & (u < w) & (v >= 0) & (v < h)
+        pm = np.zeros((h, w), np.uint8); pm[v[ok].astype(int), u[ok].astype(int)] = 1
+        k = max(3, int(step * cam["K"][0, 0] / max(1, np.linalg.norm(cam["C"] - np.array([105, 137.5, 0]))) * 1.3)) | 1
+        pm = cv2.morphologyEx(pm, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8)).astype(bool) & valid
+        un = (pm | fg).sum(); out.append(float((pm & fg).sum() / un) if un else 0.0)
+    return out
 
 
 def mesh_from(vol, origin, step):
@@ -198,6 +219,21 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None):
     for c, (v, f) in zip(cams, masks):
         c["fgfrac"] = float(f.sum() / max(1, v.sum()))
     box = (WORK[0], WORK[1], WORK[2], WORK[3])
+    log("Checking that the object did not move between photos…")
+    dropped = []; ious = None; n0 = len(cams)
+    for rnd in range(4):
+        iou = photo_consistency(cams, masks, box, 3.0, hmax)
+        if iou is None: break
+        ious = list(iou); med = float(np.median(iou)); bad = [i for i, v in enumerate(iou) if v < max(0.4, med - 0.15)]
+        log(f"  agreement with the majority shape: median {med:.2f}, lowest {min(iou):.2f}; {len(bad)} suspicious photo(s)")
+        if (len(dropped) + len(bad)) > 0.35 * n0 or med < 0.35:
+            raise RuntimeError("The photos disagree with each other: the object (or the sheet) most likely moved while you were shooting, or the lighting changed a lot. Do not touch the object or the sheet while scanning: move only the phone. Please scan again.")
+        if not bad: break
+        dropped += [cams[i]["name"] for i in bad]
+        log("  dropped (object probably moved or photo unusable): " + ", ".join(cams[i]["name"] for i in bad))
+        keepi = [i for i in range(len(cams)) if i not in bad]; cams = [cams[i] for i in keepi]; masks = [masks[i] for i in keepi]
+        if len(cams) < 5: raise RuntimeError("Too few consistent photos left. The object probably moved during the scan; scan again without touching it.")
+    if iou is not None and ious is not None and len(ious) != len(cams): ious = None
     log("Coarse carve…"); vol, org, P, keep = carve(cams, masks, box, 2.0, hmax)
     if not vol.any(): raise RuntimeError("Nothing found on the sheet. Is the object darker or more colourful than the paper?")
     vol = keep_largest(vol); idx = np.argwhere(vol); lo = idx.min(0) * 2.0 + [box[0], box[1], 0] - 4; hi = (idx.max(0) + 1) * 2.0 + [box[0], box[1], 0] + 4
@@ -218,6 +254,11 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None):
                caveats=["Visual hull: outside shape is measured, hollows/dents are filled in.", "Light/white objects on white paper may be cut away: use a contrasting object or mat.",
                         "Edges can be up to about 1 voxel (0.5 mm) plus photo blur off."])
     rep["warnings"] = warnings(cams, rep); rep["top_view"] = top
+    if dropped: rep["warnings"].insert(0, f"{len(dropped)} photo(s) did not match the others and were ignored (the object may have been bumped): " + ", ".join(dropped[:8]) + ". Keep the object and sheet perfectly still, move only the phone.")
+    if ious:
+        rep["photo_agreement"] = [round(v, 2) for v in ious]
+        if float(np.median(ious)) < 0.8: rep["warnings"].insert(0, f"The photos agree poorly with each other (typical {np.median(ious):.2f}, a still scan gives about 0.9). The object or sheet probably shifted during the scan, or the photos are blurry or badly lit. Treat the sizes as unreliable and rescan without touching anything.")
+    montage(cams, masks, ious, os.path.join(outdir, "diag_masks.jpg"))
     json.dump(rep, open(os.path.join(outdir, "report.json"), "w"), indent=1)
     log("Done."); return rep
 
@@ -298,6 +339,17 @@ def warnings(cams, rep):
     if np.mean([c["err"] for c in cams]) > 1.5: w.append("The tags fit poorly (blurry photos or a bent/crumpled sheet). Measurements may be off.")
     if np.median([c["fgfrac"] for c in cams]) < 0.01: w.append("Almost no object found against the paper: a light or white object on white paper is cut away. Use a darker or more colourful object, or lay it on dark paper.")
     return w
+
+
+def montage(cams, masks, ious, path, cell=260, cols=6):
+    tiles = []
+    for i, (c, m) in enumerate(zip(cams, masks)):
+        t = _overlay(c, m); k = cell / max(t.shape[:2]); t = cv2.resize(t, None, fx=k, fy=k, interpolation=cv2.INTER_AREA)
+        tile = np.zeros((cell, cell, 3), np.uint8); tile[:t.shape[0], :t.shape[1]] = t
+        cv2.putText(tile, f"{i}" + (f" {ious[i]:.2f}" if ious else ""), (4, 16), cv2.FONT_HERSHEY_SIMPLEX, .5, (0, 255, 255), 1); tiles.append(tile)
+    while len(tiles) % cols: tiles.append(np.zeros((cell, cell, 3), np.uint8))
+    rows = [np.hstack(tiles[i:i + cols]) for i in range(0, len(tiles), cols)]
+    cv2.imwrite(path, np.vstack(rows), [cv2.IMWRITE_JPEG_QUALITY, 80])
 
 
 def _overlay(cam, m):

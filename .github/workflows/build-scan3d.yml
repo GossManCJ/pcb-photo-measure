@@ -13,7 +13,7 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt pyinstaller
-      - run: pyinstaller --onefile --name Scan3D --collect-all skimage --collect-submodules scipy Scan3D.py
+      - run: pyinstaller --onefile --name Scan3D --collect-all skimage --collect-submodules scipy --collect-all segno --collect-submodules cryptography Scan3D.py
       - uses: actions/upload-artifact@v4
         with: {name: Scan3D-windows, path: scan3d-pc/dist/Scan3D.exe}
       - uses: softprops/action-gh-release@v2

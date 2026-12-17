@@ -30,6 +30,7 @@ p.m{color:var(--mut)}
 <div id="start" class="screen">
  <h1>3D scan: guided capture</h1>
  <p class="m">Put the object in the middle of your printed marker sheet. The six square tags tell the phone exactly where it is, like GPS for your camera, and also give true millimetre scale.</p>
+ <p style="background:#e8b44a;color:#1b1305;border-radius:12px;padding:12px 14px;font-weight:700">Do NOT touch the object or the sheet while shooting. Move only the phone. If anything shifts, start over.</p>
  <ol><li>Tap <b>Start camera</b>.</li><li>Walk slowly round the object. A <b>dome</b> in the corner fills green as each angle is photographed.</li><li>Photos are taken <b>automatically</b> when you hold still at a new angle. Follow the blue slice.</li><li>Tap <b>Finish</b> and save the zip.</li></ol>
  <p class="m"><b>Tips:</b> print the sheet at 100% and keep it flat; use bright even light (no hard shadows); do not move the object; a dark or colourful object works best on the white paper; aim for 40+ photos with some from low angles and one from straight above.</p>
  <button id="go" class="pri">Start camera</button>
@@ -39,7 +40,7 @@ p.m{color:var(--mut)}
 </div>
 <div id="live" class="screen" hidden>
  <video id="vid" playsinline muted></video><canvas id="ov"></canvas><div id="flash"></div>
- <div id="top"><div id="msg">Point at the marker sheet</div><div id="prog"></div><div id="barw"><div id="bar"></div></div></div>
+ <div id="top"><div id="still" style="font-size:12px;font-weight:700;color:#ffc53d;text-shadow:0 1px 3px #000">Do not touch the object or sheet: move only the phone</div><div id="msg">Point at the marker sheet</div><div id="prog"></div><div id="barw"><div id="bar"></div></div></div>
  <canvas id="dome"></canvas>
  <div id="ctl"><button id="auto" aria-pressed="true">Auto on</button><button id="shut" aria-label="Take photo"></button><button id="done" disabled>Finish</button></div>
 </div>
