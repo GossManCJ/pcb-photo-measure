@@ -39,7 +39,9 @@ def main():
     b.kill(); print("EXE SMOKE OK")
 try: main()
 except BaseException:
-    traceback.print_exc(); dump(); sys.exit(1)
+    tb = traceback.format_exc(); print(tb); dump()
+    logs = "".join("[%s] %s" % (n, open(n, errors="replace").read()[-1500:]) for n in ("exe_a.log", "exe_b.log") if os.path.exists(n))
+    print("::error title=exe smoke failed::" + (tb[-900:] + " || " + logs).replace("%", "%25").replace("\r", "").replace("\n", "%0A")[:3000]); sys.exit(1)
 finally:
     for p in (globals().get("a"), globals().get("b")):
         try: p.kill()

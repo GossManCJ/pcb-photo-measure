@@ -12,8 +12,8 @@ jobs:
     defaults: {run: {working-directory: scan3d-pc}}
     env: {SCAN3D_NO_BROWSER: "1", SCAN3D_NO_INSTALL: "1"}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt
       - run: python tests/takeover_test.py
@@ -24,8 +24,8 @@ jobs:
     runs-on: windows-latest
     defaults: {run: {working-directory: scan3d-pc}}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt pyinstaller
       - shell: bash
@@ -36,7 +36,7 @@ jobs:
       - name: Smoke test the built exe (blocks the release if it fails)
         shell: bash
         run: python tests/exe_smoke.py dist/Scan3D.exe "${GITHUB_SHA::7}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v5
         with: {name: Scan3D-windows, path: scan3d-pc/dist/Scan3D.exe}
       - name: Release notes
         if: github.ref == 'refs/heads/main'
