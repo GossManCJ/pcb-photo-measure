@@ -15,6 +15,9 @@ h1{font-size:24px}p.m{color:var(--mut)}a{color:var(--cyan)}
 #dome{position:absolute;top:max(8px,env(safe-area-inset-top));right:8px;width:140px;height:140px}
 #ctl{position:absolute;left:0;right:0;bottom:0;padding:12px 12px calc(14px + env(safe-area-inset-bottom));display:flex;gap:10px;align-items:center;justify-content:space-between;background:linear-gradient(#0000,#000d)}
 #shut{width:72px;height:72px;border-radius:50%;background:#fff;border:6px solid #fff8;padding:0}#flash{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;transition:opacity .15s}
+.bn{font:700 20px system-ui;padding:14px;border-radius:12px;border:1px solid var(--ln)}.bn.ok{background:#12482f;border-color:var(--ok);color:var(--ok)}.bn.bad{background:#4a1c1e;border-color:var(--bad);color:#ffb3b5}.bn.run{background:#0e3f2d;color:var(--cyan)}
+.pbar{height:14px;background:#fff2;border-radius:7px;overflow:hidden}.pbar i{display:block;height:100%;background:linear-gradient(90deg,var(--ok),var(--cyan));transition:width .6s}.plabel{font:600 14px system-ui;color:var(--cyan);margin:6px 0}
+.steps{padding-left:22px;color:var(--mut);font-size:15px}.steps li.done{color:var(--ok)}.steps li.done::marker{content:"\2713  "}.steps li.running{color:var(--cyan);font-weight:700}.steps li.running::marker{content:"\25B6  "}.steps li.error{color:var(--bad)}.steps li.error::marker{content:"\\2717  "}.steps li.skip{color:#6f8f7e;text-decoration:line-through}.bn.warn{background:#4a3a12;border-color:var(--warn);color:var(--warn)}
 </style></head><body>
 <div id=start class=screen><h1>Live 3D scan, PC does the work</h1>
 <p class=m>Your PC finds the marker sheet, checks every angle and builds the model while you walk round. This phone is just the camera.</p>
@@ -27,9 +30,12 @@ h1{font-size:24px}p.m{color:var(--mut)}a{color:var(--cyan)}
 <div id=live class=screen hidden><video id=vid playsinline muted></video><canvas id=ov></canvas><div id=flash></div>
 <div id=top><div id=msg>Point at the marker sheet</div><div id=prog></div><div id=pcm></div><div id=barw><div id=bar></div></div></div><canvas id=dome></canvas>
 <div id=ctl><button id=auto aria-pressed=true>Auto on</button><button id=shut aria-label="Take photo"></button><button id=done disabled>Finish</button></div></div>
-<div id=done_s class=screen hidden><h1>Sent to the PC</h1><p id=sum></p><p class=m>The PC is now building the detailed model. Watch it on the PC page; the size and 3D files show up there.</p>
-<button id=back>Back to camera</button></div>
-<script>{
+<div id=done_s class=screen hidden><div style="padding:max(16px,env(safe-area-inset-top)) 16px 24px;overflow:auto;height:100%;max-width:640px;margin:auto;display:grid;gap:12px;align-content:start"><div id=bn class="bn run">Sent to the PC</div><p id=sum class=m></p>
+<div id=prg></div><canvas id=v3 style="width:100%;height:280px;border-radius:12px;background:#eef4f7" hidden></canvas><a id=dlz class="btn pri" hidden>Download the model (zip)</a>
+<p class=m>The PC builds the detailed model. This page updates by itself.</p><button id=back>Back to camera</button></div></div>
+<script>
+//VIEWER//
+{
 const $=i=>document.getElementById(i),rad=d=>d*Math.PI/180;let SID=null,CFG=null,st={covered:[],photos:0},cur=null,stream=null,busy=false,auto=true,fails=0,rtt=0,running=false,shooting=false;
 const vid=$('vid'),ov=$('ov'),ox=ov.getContext('2d'),dm=$('dome'),dx=dm.getContext('2d');dm.width=dm.height=260;
 const say=(t,l)=>{$('msg').textContent=t;$('msg').dataset.l=l||''};
@@ -67,7 +73,14 @@ async function camOpen(){try{stream=await navigator.mediaDevices.getUserMedia({v
  vid.srcObject=stream;await vid.play();try{navigator.wakeLock.request('screen')}catch(e){}$('start').hidden=$('done_s').hidden=true;$('live').hidden=false;drawDome(-1,st.covered);loop()}
 function camClose(){if(stream)stream.getTracks().forEach(t=>t.stop());stream=null}
 $('go').onclick=camOpen;$('shut').onclick=shoot;$('auto').onclick=()=>{auto=!auto;$('auto').setAttribute('aria-pressed',auto);$('auto').textContent='Auto '+(auto?'on':'off')};
-$('done').onclick=async()=>{camClose();$('live').hidden=true;$('done_s').hidden=false;const r=await api('/live/finish?s='+SID+'&mode=fast',null,20000);$('sum').textContent=r.error||st.photos+' photos are on the PC.'};
+let V3=null,v3ver='',poll=0;
+async function follow(job){clearInterval(poll);const tick=async()=>{try{const j=await api('/s/'+job);$('prg').innerHTML=progressHTML(j.view,j.done,j.error);
+  if(j.mesh_ver&&j.mesh_ver!==v3ver){v3ver=j.mesh_ver;$('v3').hidden=false;V3=V3||Viewer($('v3'));loadMesh(V3,'/mesh/'+job+'?v='+j.mesh_ver)}
+  const b=$('bn');if(j.error){b.className='bn bad';b.textContent='Something went wrong: '+j.error}else if(j.done){b.className=j.detailed_error?'bn warn':'bn ok';b.textContent=j.detailed_error?'Quick model ready. The detailed model could not be built.':'Done! Your 3D model is ready';$('dlz').hidden=false;$('dlz').href='/f/'+job+'/result.zip';
+   if(j.detailed_error){$('sum').textContent='The detailed model could not be built: '+j.detailed_error;}if(j.rep)$('sum').textContent=($('sum').textContent+' Size '+[j.rep.bbox_x_mm,j.rep.bbox_y_mm,j.rep.height_mm].join(' x ')+' mm').trim();clearInterval(poll)}else{b.className='bn run';b.textContent='PC is building your model...'}}catch(e){$('bn').textContent='Lost the PC. Check Wi-Fi.';$('bn').className='bn bad'}};
+ tick();poll=setInterval(tick,1500)}
+$('done').onclick=async()=>{camClose();$('live').hidden=true;$('done_s').hidden=false;$('bn').className='bn run';$('bn').textContent='Sending to the PC...';
+ const r=await api('/live/finish?s='+SID+'&mode=fast',null,20000);if(r.error){$('bn').className='bn bad';$('bn').textContent=r.error;return}$('sum').textContent=st.photos+' photos are on the PC.';follow(r.job)};
 $('back').onclick=camOpen;
 function fallback(){$('fbk').hidden=false}
 let pn=0;$('pf').onchange=async e=>{const o=$('pfm');for(const f of e.target.files){o.textContent='Sending photo '+(++pn)+'...';try{const r=await api('/live/photo?s='+SID,f,90000);o.textContent=(r.ok?'Kept. ':'Not kept: '+(r.why||r.error)+' ')+(r.photos!=null?r.photos+' photos, '+r.covered.length+'/'+r.total+' angles.':'');if(r.photos>=5)$('pfin').hidden=false}catch(x){o.textContent='Could not reach the PC.'}}e.target.value=''};

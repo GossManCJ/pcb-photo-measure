@@ -192,7 +192,7 @@ class Session:
         try:
             ctx = {}; out = os.path.join(self.dir, "quick")
             m["rep"] = recon.run(items, out, log=lambda s: m["log"].append(s), ctx=ctx); m["error"] = None
-            m["secs"] = round(time.time() - t0, 1)
+            m["secs"] = round(time.time() - t0, 1); m["ver"] = m.get("ver", 0) + 1
         except Exception as e:
             m["error"] = "%s: %s" % (type(e).__name__, str(e)[:200])
         m["state"] = "idle"

@@ -1,7 +1,7 @@
 """Detailed model: COLMAP dense stereo with the known (marker-derived, millimetre) camera poses -> fused points -> Poisson mesh.
 No structure-from-motion: poses come from the marker sheet, so the result is metric by construction.
 Needs an NVIDIA GPU (COLMAP patch_match_stereo is CUDA). Falls back to the hull model if anything fails."""
-import os, sys, shutil, subprocess, urllib.request, zipfile, json
+import time, os, sys, shutil, subprocess, urllib.request, zipfile, json
 import numpy as np, cv2
 from . import recon
 
@@ -40,11 +40,16 @@ def download_colmap(log):
 
 
 def sh(colmap, args, log, cwd=None):
-    log("  colmap " + " ".join(args[:1]))
-    p = subprocess.run([colmap] + args, cwd=cwd, capture_output=True, text=True, errors="replace")
-    if p.returncode != 0:
-        tail = (p.stdout + p.stderr)[-700:]; raise RuntimeError(f"colmap {args[0]} failed:\n{tail}")
-    return p.stdout
+    """Runs one COLMAP step, streaming its output so the page can show a progress bar (log lines starting '@' are progress only)."""
+    log("  colmap " + " ".join(args[:1])); tail = []
+    p = subprocess.Popen([colmap] + args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
+    last = 0.0
+    for line in p.stdout:
+        tail.append(line); tail[:] = tail[-30:]
+        if ("/" in line) and time.time() - last > 0.5: log("@" + line.strip()[:120]); last = time.time()
+    p.wait()
+    if p.returncode != 0: raise RuntimeError(f"colmap {args[0]} failed:\n" + "".join(tail)[-700:])
+    return "".join(tail)
 
 
 def quat(R):
