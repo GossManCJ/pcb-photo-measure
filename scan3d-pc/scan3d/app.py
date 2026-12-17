@@ -22,7 +22,7 @@ select{font:14px ui-monospace,Consolas,monospace;padding:10px;background:#fff;co
 details{text-align:left;margin:8px 0}details pre{white-space:pre-wrap}</style>
 <div id=d><div id=t><b style="font-size:22px">Drop the scan .zip from your phone here</b></div>
 <label class=b>Choose zip or photos<input id=f type=file multiple></label>
-<p>Detail: <select id=q><option value=fast>Fast (about 4 min, recommended)</option><option value=balanced>Balanced (about 17 min)</option><option value=best>Best (much slower)</option><option value=off>Quick model only (under 1 min)</option></select></p>
+<p>Detail: <select id=q><option value=fast>Quick model + detailed model, fast (about 4 min, recommended)</option><option value=balanced>Quick + detailed model, balanced (about 17 min)</option><option value=best>Quick + detailed model, best (much slower)</option><option value=off>Quick model only, no detailed model (under 1 min)</option></select></p>
 <p>Sheet: <select id=sh onchange="fetch('/pref?sheet='+this.value)"><option value=auto>detect automatically</option><option value=a4>30-tag ring, printed on A4</option><option value=a3>30-tag ring, printed on A3</option><option value=legacy>old 6-tag sheet</option></select></p>
 <p class=m id=lan></p>
 <div id=lv style="border:1px solid #9fbac6;padding:12px;margin:12px 0;text-align:left;display:none"><b>Live scan: PC does the thinking, phone is just the camera</b>
@@ -41,6 +41,7 @@ fetch('/version').then(x=>x.json()).then(j=>{const E=document.getElementById('ve
  document.getElementById('updb').onclick=async()=>{const m=document.getElementById('updm');m.textContent='Downloading...';const r=await (await fetch('/update/apply',{method:'POST'})).json();if(r.error){m.textContent=r.error;return}
   for(let i=0;i<120;i++){await new Promise(x=>setTimeout(x,2000));try{const k=await (await fetch('/version',{cache:'no-store'})).json();if(k.boot!==window.__boot0&&window.__boot0){location.reload();return}m.textContent=r.msg||'Restarting...'}catch(e){m.textContent='Restarting...'}}}}}catch(e){}})();
 fetch('/version').then(x=>x.json()).then(j=>window.__boot0=j.boot);
+fetch('/pref').then(x=>x.json()).then(j=>{document.getElementById('sh').value=j.sheet}).catch(()=>{});
 const f=document.getElementById('f'),d=document.getElementById('d'),r=document.getElementById('r'),t=document.getElementById('t'),q=document.getElementById('q');
 fetch('/info').then(x=>x.json()).then(j=>{if(!j.live)return;document.getElementById('lv').style.display='block';document.getElementById('lvu').textContent=j.live;
  document.getElementById('qr').src='/qr.svg?u='+encodeURIComponent(j.live);
@@ -153,10 +154,14 @@ class H(BaseHTTPRequestHandler):
         self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body))); self.send_header("Cache-Control", "no-store"); self.send_header("Access-Control-Allow-Origin", "*"); self.end_headers(); self.wfile.write(body)
     def do_GET(self):
         p = self.path
+        if p.split("?")[0] == "/pref" and "sheet=" not in p:
+            from . import recon; return self._send(200, json.dumps(recon.PREF).encode(), "application/json")
         if p.startswith("/pref?sheet="):
             v = p.split("=")[-1]
-            if v in ("a4", "a3"):
-                from . import recon; recon.PREF["ring"] = v
+            from . import recon
+            if v in ("a4", "a3", "legacy", "auto"):
+                recon.PREF["sheet"] = v
+                if v in ("a4", "a3"): recon.PREF["ring"] = v
             return self._send(200, b"{}", "application/json")
         if p.split("?")[0] == "/version": return self._send(200, json.dumps(version_info()).encode(), "application/json")
         if p.split("?")[0] == "/update/check": return self._send(200, json.dumps(update_state()).encode(), "application/json")

@@ -4,7 +4,7 @@ Sheet frame: origin top-left of A4, x right, y down, z = 0 on paper. Camera sits
 Steps: detect the 6 ArUco tags in every photo -> calibrate lens (focal length, distortion) jointly -> per-photo pose
 -> separate object from paper in each photo -> carve a voxel grid (coarse, then fine) -> marching cubes -> STL/OBJ/PLY.
 """
-import json, os, zipfile, io
+import json, os, threading, zipfile, io
 import numpy as np, cv2
 
 DICT = cv2.aruco.DICT_4X4_50
@@ -12,22 +12,37 @@ S = 15.0
 TL = {0: (20, 55), 1: (175, 55), 4: (20, 130), 5: (175, 130), 3: (20, 205), 2: (175, 205)}
 LEGACY_WORK = (12.0, 38.0, 198.0, 246.0)   # x0,y0,x1,y1: where the object may stand on the old 6-tag sheet (clear of title text)
 LEGACY_BARS = [(10, 86, 20, 194), (52, 246, 158, 254)]   # its printed 100 mm rulers
-SHEET = {}
-PREF = {"ring": "a4"}   # which ring sheet to assume when tag ids show the ring sheet (set from the PC page)
+PREF = {"ring": "a4", "sheet": "auto"}   # PC page choice: sheet = auto|a4|a3|legacy; ring = which ring sheet to assume when auto sees ring tag ids
+_tl = threading.local(); _BUILT = {}; _DEFAULT = "legacy"
+
+
+def _build(name):
+    if name not in _BUILT:
+        if name == "legacy":
+            sh = dict(name=name, tags={i: np.array([[x, y, 0], [x + S, y, 0], [x + S, y + S, 0], [x, y + S, 0]], np.float32) for i, (x, y) in TL.items()},
+                      work=LEGACY_WORK, bars=LEGACY_BARS, size=S, centre=np.array([105.0, 137.5, 0.0]))     # same dome centre as the phone page
+        else:
+            from .sheets import SHEETS
+            d = SHEETS[name]; t0 = next(iter(d["tags"].values())); W = tuple(d["work"])
+            sh = dict(name=name, tags={i: np.array(c, np.float32) for i, c in d["tags"].items()}, work=W, bars=[], size=float(t0[1][0] - t0[0][0]),
+                      centre=np.array([(W[0] + W[2]) / 2, (W[1] + W[3]) / 2, 0.0]))
+        _BUILT[name] = sh
+    return _BUILT[name]
 
 
 def use_sheet(name):
-    """Select the marker sheet: 'legacy' (6 tags of 15 mm), 'a4' or 'a3' (30-tag ring, see sheets.py)."""
-    global SHEET, WORK, BARS
-    if name == "legacy":
-        SHEET = dict(name=name, tags={i: np.array([[x, y, 0], [x + S, y, 0], [x + S, y + S, 0], [x, y + S, 0]], np.float32) for i, (x, y) in TL.items()},
-                     work=LEGACY_WORK, bars=LEGACY_BARS, size=S)
-    else:
-        from .sheets import SHEETS
-        d = SHEETS[name]; t0 = next(iter(d["tags"].values()))
-        SHEET = dict(name=name, tags={i: np.array(c, np.float32) for i, c in d["tags"].items()}, work=tuple(d["work"]), bars=[], size=float(t0[1][0] - t0[0][0]))
-    WORK, BARS = SHEET["work"], SHEET["bars"]
-    SHEET["centre"] = np.array([(WORK[0] + WORK[2]) / 2, (WORK[1] + WORK[3]) / 2, 0.0])
+    """Select the marker sheet for THIS thread (jobs and phone sessions run side by side): 'legacy' (6 tags of 15 mm), 'a4' or 'a3' (30-tag ring)."""
+    _tl.sheet = _build(name)
+
+
+class _Sheet:
+    def _c(self): return getattr(_tl, "sheet", None) or _build(_DEFAULT)
+    def __getitem__(self, k): return self._c()[k]
+    def get(self, k, d=None): return self._c().get(k, d)
+    def __contains__(self, k): return k in self._c()
+
+
+SHEET = _Sheet()
 
 
 def obj_centre(): return SHEET["centre"]
@@ -36,7 +51,6 @@ def obj_centre(): return SHEET["centre"]
 def corners(i): return SHEET["tags"][i]
 
 
-use_sheet("legacy")
 
 
 def load_images(paths_or_blobs, log=print, max_side=3000):
@@ -98,10 +112,10 @@ def segment(cam):
     def poly(x0, y0, x1, y1):
         P = np.array([[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]], np.float32)
         return cv2.projectPoints(P, rvec, t, K, dist)[0].reshape(-1, 2).astype(np.int32)
-    valid = np.zeros((h, w), np.uint8); cv2.fillConvexPoly(valid, poly(*WORK), 1)
+    valid = np.zeros((h, w), np.uint8); cv2.fillConvexPoly(valid, poly(*SHEET["work"]), 1)
     for c4 in SHEET["tags"].values():
         cv2.fillConvexPoly(valid, poly(c4[:, 0].min() - 4, c4[:, 1].min() - 4, c4[:, 0].max() + 4, c4[:, 1].max() + 4), 0)
-    for b in BARS: cv2.fillConvexPoly(valid, poly(*b), 0)
+    for b in SHEET["bars"]: cv2.fillConvexPoly(valid, poly(*b), 0)
     hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV); gray = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
     ring = valid.astype(bool)
     # paper colour = brightest 40% of valid pixels outside the object (robust: object is darker/more saturated than paper)
@@ -239,13 +253,14 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None, sheet="auto")
     os.makedirs(outdir, exist_ok=True)
     meta = {}
     for n, d in images:
-        if n == "poses.json":
-            try: meta = json.loads(d)
+        if n in ("poses.json", "meta.json"):
+            try: meta.update(json.loads(d))
             except Exception: pass
-    images = [(n, d) for n, d in images if n != "poses.json"]
+    images = [(n, d) for n, d in images if n not in ("poses.json", "meta.json")]
     log("Reading photos…"); ims = load_images(images, log)
     if sheet == "auto": sheet = {"a4": "a4", "a3": "a3", "legacy": "legacy", "original": "legacy"}.get(str(meta.get("sheet_id", "")).lower())
-    if not sheet:
+    if sheet == "auto" and PREF["sheet"] != "auto": sheet = PREF["sheet"]
+    if not sheet or sheet == "auto":
         ids = [i for _, im in ims[:6] for i in raw_ids(im)]
         sheet = PREF["ring"] if ids and max(ids) > 5 else "legacy"
         log("  marker sheet: " + ("30-tag ring sheet, assuming " + sheet.upper() + " (choose the other on the page if wrong)" if sheet != "legacy" else "old 6-tag sheet"))
@@ -255,7 +270,7 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None, sheet="auto")
     masks = [segment(c) for c in cams]
     for c, (v, f) in zip(cams, masks):
         c["fgfrac"] = float(f.sum() / max(1, v.sum()))
-    box = (WORK[0], WORK[1], WORK[2], WORK[3])
+    WORK = SHEET["work"]; box = (WORK[0], WORK[1], WORK[2], WORK[3])
     log("Checking that the object did not move between photos…")
     dropped = []; ious = None; n0 = len(cams)
     for rnd in range(4):
@@ -274,7 +289,7 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None, sheet="auto")
     log("Coarse carve…"); vol, org, P, keep = carve(cams, masks, box, 2.0, hmax)
     if not vol.any(): raise RuntimeError("Nothing found on the sheet. Is the object darker or more colourful than the paper?")
     vol = keep_largest(vol); idx = np.argwhere(vol); lo = idx.min(0) * 2.0 + [box[0], box[1], 0] - 4; hi = (idx.max(0) + 1) * 2.0 + [box[0], box[1], 0] + 4
-    fb = (max(lo[0], WORK[0]), max(lo[1], WORK[1]), min(hi[0], WORK[2]), min(hi[1], WORK[3])); fh = min(hmax, hi[2])
+    W_ = SHEET["work"]; fb = (max(lo[0], W_[0]), max(lo[1], W_[1]), min(hi[0], W_[2]), min(hi[1], W_[3])); fh = min(hmax, hi[2])
     log(f"Fine carve at {fine} mm…"); vol, org, P, keep = carve(cams, masks, fb, fine, fh)
     vol = keep_largest(vol)
     if ctx is not None: ctx.update(cams=cams, vol=vol, org=org, step=fine)
@@ -398,10 +413,10 @@ def read_input(path_or_bytes_list):
     """Accepts a .zip (photos + poses.json) or loose image files. Returns [(name, bytes)]."""
     out = []
     for name, data in path_or_bytes_list:
-        if name == "poses.json": out.append((name, data)); continue
+        if name in ("poses.json", "meta.json"): out.append((name, data)); continue
         if name.lower().endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for n in z.namelist():
-                    if n.lower().endswith((".jpg", ".jpeg", ".png", ".heic")) or os.path.basename(n) == "poses.json": out.append((os.path.basename(n), z.read(n)))
+                    if n.lower().endswith((".jpg", ".jpeg", ".png", ".heic")) or os.path.basename(n) in ("poses.json", "meta.json"): out.append((os.path.basename(n), z.read(n)))
         else: out.append((name, data))
     return out
