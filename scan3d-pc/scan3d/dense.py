@@ -131,7 +131,7 @@ def crop_to_hull(V, ctx):
     """Keep fused points that lie in the (dilated) visual hull. Hull is in 'up' coords (x,y,h); points are in sheet frame (z=-h)."""
     from scipy import ndimage as ndi
     vol, org, step = ctx["vol"], ctx["org"], ctx["step"]
-    big = ndi.binary_dilation(vol, iterations=max(1, int(round(3.0 / step))))
+    big = ndi.binary_dilation(vol, iterations=max(1, int(round(1.5 / step))))
     x, y, h = V["x"].astype(np.float64), V["y"].astype(np.float64), -V["z"].astype(np.float64)
     ix = np.floor((x - org[0]) / step).astype(int); iy = np.floor((y - org[1]) / step).astype(int); iz = np.floor(h / step).astype(int)
     ok = (ix >= 0) & (ix < big.shape[0]) & (iy >= 0) & (iy < big.shape[1]) & (iz >= 0) & (iz < big.shape[2])
@@ -139,11 +139,11 @@ def crop_to_hull(V, ctx):
     return V[keep]
 
 
-MODES = {"fast": (1000, "false", 8), "balanced": (1200, "true", 8), "best": (2000, "true", 10)}
+MODES = {"fast": (1000, "false", 8, 5), "balanced": (1200, "true", 8, 7), "best": (2000, "true", 10, 9)}   # image size, geometric consistency, sources, window radius
 
 
 def run_dense(cams, ctx, outdir, log, work=None, mode="balanced"):
-    size, geom, nsrc = MODES.get(mode, MODES["balanced"])
+    size, geom, nsrc, wr = MODES.get(mode, MODES["balanced"])
     colmap = find_colmap()
     if not colmap:
         if sys.platform != "win32": raise RuntimeError("COLMAP not found (set SCAN3D_COLMAP to colmap executable).")
@@ -166,7 +166,7 @@ def run_dense(cams, ctx, outdir, log, work=None, mode="balanced"):
         log("  point triangulation failed, using explicit settings instead: " + str(e)[:200])
     sh(colmap, ["image_undistorter", "--image_path", "images", "--input_path", sparse_in, "--output_path", "dense", "--output_type", "COLMAP", "--max_image_size", str(size)], log, cwd=root)
     args = ["patch_match_stereo", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--PatchMatchStereo.geom_consistency", geom,
-            "--PatchMatchStereo.max_image_size", str(size), "--PatchMatchStereo.window_radius", "9", "--PatchMatchStereo.filter_min_ncc", "0.1", "--PatchMatchStereo.cache_size", "6"]
+            "--PatchMatchStereo.max_image_size", str(size), "--PatchMatchStereo.window_radius", str(wr), "--PatchMatchStereo.filter_min_ncc", "0.1", "--PatchMatchStereo.cache_size", "6"]
     if not tri:
         nb = neighbours(cams, nsrc)
         with open(os.path.join(dense, "stereo", "patch-match.cfg"), "w") as f:
@@ -187,10 +187,17 @@ def run_dense(cams, ctx, outdir, log, work=None, mode="balanced"):
     M, F = read_ply(os.path.join(dense, "mesh.ply"))
     verts = np.stack([M["x"], M["y"], -M["z"]], 1).astype(np.float64)       # to (x, y, up)
     # drop anything that is not close to the dilated hull (Poisson balloons into empty space) and below the paper
+    # Poisson bloats the outline by a couple of mm. The carved hull is an outer bound, so snap every vertex that is outside it onto the hull;
+    # vertices far away (balloons into empty space) are dropped with their faces.
     from scipy import ndimage as ndi
-    big = ndi.binary_dilation(ctx["vol"], iterations=max(1, int(round(2.0 / ctx["step"]))))
-    ix = np.floor((verts[:, 0] - ctx["org"][0]) / ctx["step"]).astype(int); iy = np.floor((verts[:, 1] - ctx["org"][1]) / ctx["step"]).astype(int); iz = np.floor(verts[:, 2] / ctx["step"]).astype(int)
-    inr = (ix >= 0) & (ix < big.shape[0]) & (iy >= 0) & (iy < big.shape[1]) & (iz >= 0) & (iz < big.shape[2]); ok = np.zeros(len(verts), bool); ok[inr] = big[ix[inr], iy[inr], iz[inr]]
+    vol, org, step = ctx["vol"], ctx["org"], ctx["step"]
+    dist, (ei, ej, ek) = ndi.distance_transform_edt(~vol, return_indices=True)
+    ix = np.clip(np.floor((verts[:, 0] - org[0]) / step).astype(int), 0, vol.shape[0] - 1); iy = np.clip(np.floor((verts[:, 1] - org[1]) / step).astype(int), 0, vol.shape[1] - 1)
+    iz = np.clip(np.floor(verts[:, 2] / step).astype(int), 0, vol.shape[2] - 1)
+    d = dist[ix, iy, iz] * step; out = d > 0
+    ok = d <= 3.0
+    sx, sy, sz = ei[ix, iy, iz], ej[ix, iy, iz], ek[ix, iy, iz]
+    verts[out, 0] = org[0] + (sx[out] + .5) * step; verts[out, 1] = org[1] + (sy[out] + .5) * step; verts[out, 2] = (sz[out] + .5) * step
     ok &= verts[:, 2] > -0.3
     fk = ok[F].all(1); F2 = F[fk]; remap = -np.ones(len(verts), np.int64); used = np.unique(F2); remap[used] = np.arange(len(used))
     verts = verts[used]; F2 = remap[F2]; verts[:, 2] = np.maximum(verts[:, 2], 0)

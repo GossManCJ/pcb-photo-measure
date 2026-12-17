@@ -14,7 +14,7 @@ def fake(colmap, args, log, cwd=None):
         V["x"], V["y"], V["z"] = p.T; V["nx"], V["ny"], V["nz"] = u[:, 0], u[:, 1], -np.abs(u[:, 2]); V["red"] = 120
         dense.write_ply_points(os.path.join(cwd, args[args.index("--output_path") + 1]), V)
     if args[0] == "poisson_mesher":   # pretend mesh = marching cubes of the hull
-        v, f = recon.mesh_from(ctx["vol"], ctx["org"], ctx["step"]); v = v * [1, 1, -1]
+        v, f = recon.mesh_from(ctx["vol"], ctx["org"], ctx["step"]); v = v * [1, 1, -1]; c0 = v.mean(0); v[:, :2] = c0[:2] + (v[:, :2] - c0[:2]) * 1.06   # fake Poisson bloat of 6%
         recon.write_ply(os.path.join(cwd, "dense/mesh.ply"), v.astype(np.float32), f, np.full((len(v), 3), 128, np.uint8))
     return ""
 dense.sh = fake
