@@ -13,7 +13,13 @@ PAGE = """<!doctype html><meta charset=utf-8><title>Scan3D</title><meta name=vie
 @keyframes s{from{transform:translateX(-100%)}to{transform:translateX(340%)}}
 .big{font:300 30px ui-monospace,Consolas,monospace;color:#0079a1;letter-spacing:.02em;margin:8px 0}a{color:#0079a1}pre{text-align:left;background:#0a22300d;border-left:2px solid #0079a1;padding:10px;max-height:200px;overflow:auto;font-size:13px}
 .w{color:#b86e00}img{max-width:100%}input[type=file]{display:none}label.b{cursor:pointer;display:inline-block;background:#0079a1;color:#fff;font:500 13px ui-monospace,Consolas,monospace;letter-spacing:.1em;text-transform:uppercase;padding:16px 22px;margin:8px;box-shadow:0 0 18px -4px #00b8e6}
-select{font:14px ui-monospace,Consolas,monospace;padding:10px;background:#fff;color:#0a2230;border:1px solid #9fbac6}.m{color:#4a6776;font-size:14px}</style>
+select{font:14px ui-monospace,Consolas,monospace;padding:10px;background:#fff;color:#0a2230;border:1px solid #9fbac6}.m{color:#4a6776;font-size:14px}
+.pbar{height:16px;background:#9fbac644;border:1px solid #9fbac6;margin:10px 0 4px}.pbar i{display:block;height:100%;background:linear-gradient(90deg,#0079a1,#00b8e6);transition:width .6s}
+.plabel{font:500 13px ui-monospace,Consolas,monospace;color:#0079a1;text-align:left}.steps{text-align:left;font-size:14px;margin:8px 0;padding-left:22px;color:#7a95a3}
+.steps li.done{color:#2a8a4a}.steps li.done::marker{content:"\\2713  "}.steps li.running{color:#0079a1;font-weight:700}.steps li.running::marker{content:"\\25B6  "}.steps li.error{color:#c0392b;font-weight:700}.steps li.error::marker{content:"\\2717  "}.steps li.skip{color:#a9bcc6;text-decoration:line-through}.bn.warn{background:#fff6e0;border-color:#b86e00;color:#8a5300}
+.bn{font:600 20px system-ui;padding:14px;margin:10px 0;border:1px solid #9fbac6}.bn.ok{background:#e4f6ea;border-color:#2a8a4a;color:#17622f}.bn.bad{background:#fdeceb;border-color:#c0392b;color:#8f2418}.bn.run{background:#e8f6fb;color:#0079a1}
+.dl{display:block;margin-top:8px;background:#0079a1;color:#fff!important;text-decoration:none;font:600 17px system-ui;padding:14px}
+details{text-align:left;margin:8px 0}details pre{white-space:pre-wrap}</style>
 <div id=d><div id=t><b style="font-size:22px">Drop the scan .zip from your phone here</b></div>
 <label class=b>Choose zip or photos<input id=f type=file multiple></label>
 <p>Detail: <select id=q><option value=fast>Fast (about 4 min, recommended)</option><option value=balanced>Balanced (about 17 min)</option><option value=best>Best (much slower)</option><option value=off>Quick model only (under 1 min)</option></select></p>
@@ -22,22 +28,27 @@ select{font:14px ui-monospace,Consolas,monospace;padding:10px;background:#fff;co
 <div id=lv style="border:1px solid #9fbac6;padding:12px;margin:12px 0;text-align:left;display:none"><b>Live scan: PC does the thinking, phone is just the camera</b>
 <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><img id=qr width=150 height=150 alt="">
 <div class=m>Scan the code with the phone camera, or open <b id=lvu></b>.<br>First time only the phone warns about the certificate: tap <b>Advanced</b>, then <b>Proceed</b> (the PC made its own certificate; nothing leaves your Wi-Fi).<br><span id=lvs></span></div></div></div>
+<div id=prg></div><div id=v3w hidden><canvas id=v3 style="width:100%;height:300px;display:block;border:1px solid #9fbac6;touch-action:none"></canvas><p class=m>3D preview: drag to turn, scroll to zoom. It updates as the model improves.</p></div>
 <div id=r></div><div id=holes hidden></div></div>
 <script>
+//VIEWER//
+let V3=null,v3ver='';function show3d(url,ver){if(ver===v3ver)return;v3ver=ver;document.getElementById('v3w').hidden=false;V3=V3||Viewer(document.getElementById('v3'));loadMesh(V3,url+'?v='+ver)}
 const f=document.getElementById('f'),d=document.getElementById('d'),r=document.getElementById('r'),t=document.getElementById('t'),q=document.getElementById('q');
 fetch('/info').then(x=>x.json()).then(j=>{if(!j.live)return;document.getElementById('lv').style.display='block';document.getElementById('lvu').textContent=j.live;
  document.getElementById('qr').src='/qr.svg?u='+encodeURIComponent(j.live);
  setInterval(async()=>{try{const s=await (await fetch('/live/state')).json(),o=document.getElementById('lvs');if(!s.sessions){o.textContent='Waiting for the phone...';return}
   o.innerHTML='<b>Phone connected:</b> '+s.photos+' photos, '+s.covered+'/'+s.total+' angles.'+(s.size&&s.size[0]?' Model so far: <b>'+s.size.join(' x ')+' mm</b>':'')+(s.job?' Detailed model running below.':'')+(s.model==='building'?' (updating model...)':'');
-  if(s.job&&!window.__liveJob){window.__liveJob=1;follow(s.job)}}catch(e){}},1500)});
+  if(s.job&&!window.__liveJob){window.__liveJob=1;follow(s.job)}if(s.ver&&!s.job)show3d('/mesh/live/'+s.sid,'L'+s.ver)}catch(e){}},1500)});
 fetch('/info').then(x=>x.json()).then(j=>{document.getElementById('lan').innerHTML=j.url?'Phone on the same Wi-Fi? Open <b>'+j.url+'</b> on it and choose the saved zip, no cable needed.':''});
 d.ondragover=e=>e.preventDefault();d.ondrop=e=>{e.preventDefault();go(e.dataTransfer.files)};f.onchange=()=>go(f.files);
 async function go(files){t.textContent='Uploading...';const fd=new FormData();for(const x of files)fd.append('p',x,x.name);
 const id=(await (await fetch('/run?mode='+q.value+'&sheet='+document.getElementById('sh').value,{method:'POST',body:fd})).json()).id;follow(id)}
 async function follow(id){
-for(;;){const j=await (await fetch('/s/'+id)).json();t.innerHTML='<b style="font-size:22px">'+(j.done?'Finished. Drop another scan to redo.':'Working... you can leave this open')+'</b>';
- let h='<pre>'+j.log.join('\\n')+'</pre>';
- if(j.error)h+='<p class=w>'+j.error+'</p>';
+for(;;){const j=await (await fetch('/s/'+id)).json();
+ t.innerHTML=j.error?'<div class="bn bad">Something went wrong</div>':j.done&&(j.detailed_error||(j.rep&&j.rep.detailed_error))?'<div class="bn warn">Quick model ready. The detailed model could not be built (details below).<a class=dl href="/f/'+id+'/result.zip">Download the quick model</a></div>':j.done?'<div class="bn ok">Done. Your 3D model is ready.<a class=dl href="/f/'+id+'/result.zip">Download STL, OBJ, PLY and report</a></div>':'<div class="bn run">Working... you can leave this open</div>';
+ document.getElementById('prg').innerHTML=progressHTML(j.view,j.done,j.error);if(j.mesh_ver)show3d('/mesh/'+id,j.mesh_ver);
+ let h='<details'+(j.error||j.detailed_error?' open':'')+'><summary>Technical log</summary><pre>'+j.log.join('\\n')+'</pre></details>';
+ if(j.error)h='<p class=w><b>'+j.error+'</b></p>'+h;if(j.rep&&j.rep.detailed_error)h='<p class=w><b>The detailed model could not be built, so the quick model is shown. '+j.rep.detailed_error+'</b></p>'+h;
  if(j.rep){const q=j.rep,u=(a,b,c)=>a+' x '+b+' x '+c+' mm';h='<p class=m>width x length x height</p><div class=big>'+u(q.bbox_x_mm,q.bbox_y_mm,q.height_mm)+'</div><p>quick model from '+q.photos_used+' photos, volume '+q.volume_cm3+' cm3</p>'
   +(q.detailed_height_mm?'<div class=big>Detailed: '+u(q.detailed_bbox_x_mm,q.detailed_bbox_y_mm,q.detailed_height_mm)+'</div>':'')
   +(q.warnings&&q.warnings.length?'<p class=w><b>To improve:</b><br>'+q.warnings.join('<br>')+'</p>':'')+'<p class=m>'+q.caveats.join('<br>')+'</p>'
@@ -77,8 +88,9 @@ class QuietServer(ThreadingHTTPServer):
 def work(jid, items, mode, sheet="auto"):
     j = JOBS[jid]
     try:
+        from . import progress
         from . import recon
-        out = os.path.join(WORK, jid, "out"); t0 = time.time(); log = lambda m: j["log"].append(f"[{int(time.time() - t0):4d}s] {m}"); ctx = {}
+        out = os.path.join(WORK, jid, "out"); t0 = time.time(); log = lambda m: (progress.on_log(j, m[1:]) if m.startswith("@") else (j["log"].append(f"[{int(time.time() - t0):4d}s] {m}"), progress.on_log(j, m.strip()))); ctx = {}
         if mode == "off": log("Detailed model switched off.")
         rep = recon.run(recon.read_input(items), out, log=log, ctx=ctx, sheet=sheet); CTX[jid] = (ctx, out)
         j["rep"] = rep; log("Quick model ready.")
@@ -88,7 +100,7 @@ def work(jid, items, mode, sheet="auto"):
             from . import dense
             rep.update(dense.run_dense(ctx["cams"], ctx, out, log, mode=mode)); json.dump(rep, open(os.path.join(out, "report.json"), "w"), indent=1); log("Detailed model ready.")
         except Exception as e:
-            log("Detailed model skipped: " + str(e)[:500]); rep["detailed_error"] = str(e)[:500]
+            log("Detailed model skipped: " + str(e)[:500]); rep["detailed_error"] = j["detailed_error"] = str(e)[:500]
     except Exception as e:
         j["error"] = f"{type(e).__name__}: {e}"; j["log"].append(traceback.format_exc()[-600:])
     try: open(os.path.join(WORK, jid, "out", "log.txt"), "w", encoding="utf-8").write("\n".join(j["log"]))
@@ -96,9 +108,22 @@ def work(jid, items, mode, sheet="auto"):
     j["done"] = True
 
 
+def _viewer():
+    from .progress import VIEWER_JS
+    return VIEWER_JS
+
+
+def _mesh_file(out):
+    for n in ("model_detailed.ply", "model.ply"):
+        f = os.path.join(out, n)
+        if os.path.isfile(f): return f
+    return ""
+
+
 def start_job(items, mode, sheet="auto"):
     jid = str(int(time.time() * 1000)); os.makedirs(os.path.join(WORK, jid), exist_ok=True)
     JOBS[jid] = {"log": ["Received " + str(len(items)) + " photo(s)"], "done": False}
+    from . import progress; progress.init(JOBS[jid], mode != "off")
     threading.Thread(target=work, args=(jid, items, mode if mode in ("fast", "balanced", "best", "off") else "fast", sheet), daemon=True).start()
     return jid
 
@@ -129,7 +154,7 @@ class H(BaseHTTPRequestHandler):
             except Exception: return self._send(404, b"", "text/plain")
         if p.split("?")[0] == "/live":
             from .live_page import LIVE_PAGE
-            return self._send(200, LIVE_PAGE.encode(), "text/html")
+            return self._send(200, LIVE_PAGE.replace("//VIEWER//", _viewer()).encode(), "text/html")
         if p.startswith("/live/"):
             L = live_sessions(); q = urllib.parse.parse_qs(urllib.parse.urlparse(p).query); route = p.split("?")[0]
             if route == "/live/new":
@@ -137,12 +162,21 @@ class H(BaseHTTPRequestHandler):
             if route == "/live/state":
                 ss = [s for s in L.SESSIONS.values() if time.time() - s.last_seen < 600]
                 if not ss: return self._send(200, b'{"sessions":0}', "application/json")
-                s = max(ss, key=lambda x: x.last_seen); b = s.state_brief(); m = b["model"]
-                return self._send(200, json.dumps(dict(sessions=len(ss), photos=b["photos"], covered=len(b["covered"]), total=b["total"], size=m["size"], model=m["state"], job=m["job"])).encode(), "application/json")
+                s = max(ss, key=lambda x: (x.model["job"] is not None, len(x.photos) > 0, x.last_seen)); b = s.state_brief(); m = b["model"]; ver = s.model.get("ver", 0); sid = s.id
+                return self._send(200, json.dumps(dict(sessions=len(ss), photos=b["photos"], covered=len(b["covered"]), total=b["total"], size=m["size"], model=m["state"], job=m["job"], ver=ver, sid=sid)).encode(), "application/json")
             if route == "/live/ping": return self._send(200, b'{"ok":true}', "application/json")
             return self._send(404, b"", "text/plain")
-        if p == "/": return self._send(200, PAGE.encode(), "text/html")
-        if p.startswith("/s/") and p[3:] in JOBS: return self._send(200, json.dumps(JOBS[p[3:]], default=float).encode(), "application/json")
+        if p == "/": return self._send(200, PAGE.replace("//VIEWER//", __import__("scan3d.progress", fromlist=["x"]).VIEWER_JS if False else _viewer()).encode(), "text/html")
+        if p.startswith("/s/") and p[3:] in JOBS:
+            from . import progress; j = JOBS[p[3:]]; out = os.path.join(WORK, p[3:], "out"); mp = _mesh_file(out)
+            return self._send(200, json.dumps(dict(j, view=progress.view(j), mesh_ver=(os.path.basename(mp) + str(int(os.path.getmtime(mp)))) if mp else ""), default=float).encode(), "application/json")
+        if p.startswith("/mesh/"):
+            from . import progress; parts = p.split("?")[0].split("/")[2:]
+            try:
+                if parts[0] == "live": mp = os.path.join(live_sessions().SESSIONS[parts[1]].dir, "quick", "model.ply")
+                else: mp = _mesh_file(os.path.join(WORK, parts[0], "out"))
+                return self._send(200, progress.pack_mesh(mp), "application/octet-stream")
+            except Exception: return self._send(404, b"", "text/plain")
         if p.startswith("/f/"):
             _, _, rid, name = p.split("/", 3)
             if not rid.isalnum() or "/" in name or ".." in name: return self._send(404, b"", "text/plain")
