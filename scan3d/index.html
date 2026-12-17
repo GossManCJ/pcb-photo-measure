@@ -29,7 +29,9 @@ p.m{color:var(--mut)}
  <h1>3D scan: guided capture</h1>
  <p class="m">Put the object in the middle of your printed marker sheet. The six square tags tell the phone exactly where it is, like GPS for your camera, and also give true millimetre scale.</p>
  <ol><li>Tap <b>Start camera</b>.</li><li>Walk slowly round the object. A <b>dome</b> in the corner fills green as each angle is photographed.</li><li>Photos are taken <b>automatically</b> when you hold still at a new angle. Follow the blue slice.</li><li>Tap <b>Finish</b> and save the zip.</li></ol>
+ <p class="m"><b>Tips:</b> print the sheet at 100% and keep it flat; use bright even light (no hard shadows); do not move the object; a dark or colourful object works best on the white paper; aim for 40+ photos with some from low angles and one from straight above.</p>
  <button id="go" class="pri">Start camera</button>
+ <button id="resume" hidden>Resume previous scan</button>
  <label class="btn">Or add photos you already took<input id="files" type="file" accept="image/*" multiple></label>
  <p id="startmsg" class="m"></p>
 </div>
@@ -44,7 +46,7 @@ p.m{color:var(--mut)}
  <a id="dl" class="btn pri">Save photos + poses (.zip)</a>
  <button id="share" hidden>Share…</button>
  <button id="back">Back to camera</button><button id="reset">Start over</button>
- <p class="m">The zip holds every photo and <b>poses.json</b> (where each photo was taken from, in millimetres). <b>Next:</b> on your Windows PC download <a href="https://github.com/GossManCJ/pcb-photo-measure/releases/tag/scan3d-latest" style="color:#59d4ff">Scan3D.exe</a>, double-click it and drop this zip on the page. You get the 3D model in millimetres.</p>
+ <p class="m">The zip holds every photo and <b>poses.json</b> (where each photo was taken from, in millimetres). <b>Next:</b> on your Windows PC double-click <a href="https://github.com/GossManCJ/pcb-photo-measure/releases/download/scan3d-latest/Scan3D.exe" style="color:#59d4ff">Scan3D.exe</a> and drop this zip on its page (or open the address it shows on this phone, on the same Wi-Fi, and choose the zip). You get the size in mm and the 3D model. <a href="../start/" style="color:#59d4ff">All instructions</a></p>
 </div>
 <script>
 {
@@ -199,6 +201,11 @@ function analyse(src,hi){
  return a}
 function sharp(src){const G=gray(src,1000),{g,w,h}=G;let s=0,n=0;for(let y=1;y<h-1;y+=2)for(let x=1;x<w-1;x+=2){const i=y*w+x;s+=Math.abs(g[i+1]-g[i-1])+Math.abs(g[i+w]-g[i-w]);n++}return s/n}
 
+/* ---------- keep photos if the page reloads ---------- */
+let dbp=null;const db=()=>dbp=dbp||new Promise((res,rej)=>{const q=indexedDB.open('scan3d',1);q.onupgradeneeded=()=>q.result.createObjectStore('p',{keyPath:'name'});q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)});
+const idbDo=async(m,...a)=>{try{const d=await db();return await new Promise(r=>{const q=d.transaction('p','readwrite').objectStore('p')[m](...a);q.onsuccess=()=>r(q.result);q.onerror=()=>r(null)})}catch(e){return null}};
+let wl=null;const keepAwake=async()=>{try{wl=await navigator.wakeLock.request('screen')}catch(e){}};
+let ac=null;function beep(){try{ac=ac||new(window.AudioContext||window.webkitAudioContext)();const o=ac.createOscillator(),g=ac.createGain();o.frequency.value=880;g.gain.value=.08;o.connect(g);g.connect(ac.destination);o.start();o.stop(ac.currentTime+.09)}catch(e){}if(navigator.vibrate)navigator.vibrate(40)}
 /* ---------- state ---------- */
 const ph=[],covered=new Set();let live=null,cur=null,prev=null,steady=0,busy=false,auto=true,stream=null,raf=0,lastT=0,msgT=0;
 const vid=$('vid'),ov=$('ov'),ox=ov.getContext('2d'),dm=$('dome'),dx=dm.getContext('2d');
@@ -240,8 +247,8 @@ async function addBlob(b,name){
  const cell=cellOf(a.p.az,a.p.el),near=ph.reduce((m,p)=>Math.min(m,sep(p,a.p)),999);
  if(near<5){bmp.close&&bmp.close();return{ok:false,why:'Too close to a photo you already have. Move on.'}}
  ph.push({blob:b,name:name||'img_'+String(ph.length+1).padStart(3,'0')+'.jpg',az:a.p.az,el:a.p.el,dist:a.p.dist,C:a.p.C,f:a.p.f,fEst:a.p.fEst,W:a.W,Hh:a.Hh,n:a.n,rms:a.rms,H:a.r.H,sharp:s,cell,near});
- covered.add(cell);bmp.close&&bmp.close();return{ok:true,cell,near}}
-async function shoot(manual){if(busy||!stream)return;busy=true;try{flashShot();const b=await takeStill();const r=await addBlob(b);
+ covered.add(cell);bmp.close&&bmp.close();idbDo('put',ph[ph.length-1]);return{ok:true,cell,near}}
+async function shoot(manual){if(busy||!stream)return;busy=true;try{flashShot();beep();const b=await takeStill();const r=await addBlob(b);
  if(r.ok){say(r.near>30&&r.near<999?'Saved, but the gap to your nearest photo is '+Math.round(r.near)+'°. Take one in between for overlap.':'Saved '+ph.length+'. '+(covered.size===CELLS.length?'Full dome covered!':''),r.near>30&&r.near<999?'warn':'ok');}
  else say(r.why,'bad');ui()}finally{busy=false;steady=0}}
 function stats(){const ring=RINGS.map((r,ri)=>CELLS.filter((c,i)=>c.ri===ri&&covered.has(i)).length+'/'+r.n);return ring}
@@ -252,7 +259,7 @@ function ui(){const n=covered.size,tot=CELLS.length;$('prog').textContent=ph.len
 /* ---------- live loop ---------- */
 async function camOpen(){try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}},audio:false})}
  catch(e){$('startmsg').textContent='Camera not available here ('+(e.name||'blocked')+'). Open this page directly in your phone browser, or use "Add photos" instead.';return}
- vid.srcObject=stream;await vid.play();show('live');raf=requestAnimationFrame(loop)}
+ vid.srcObject=stream;await vid.play();keepAwake();show('live');raf=requestAnimationFrame(loop)}
 function camClose(){cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null}
 function loop(t){raf=requestAnimationFrame(loop);if(t-lastT<180||!vid.videoWidth||busy)return;lastT=t;
  const a=analyse(vid,false),W=a.W,Hh=a.Hh,cw=ov.clientWidth,ch=ov.clientHeight,d=devicePixelRatio||1;ov.width=cw*d;ov.height=ch*d;ox.setTransform(d,0,0,d,0,0);
@@ -303,7 +310,10 @@ $('shut').onclick=()=>shoot(true);
 $('files').onchange=async e=>{let ok=0,bad=0;$('startmsg').textContent='Checking photos…';for(const f of e.target.files){const r=await addBlob(f,f.name);r.ok?ok++:bad++;$('startmsg').textContent='Checked '+(ok+bad)+' ('+ok+' kept)…'}
  ui();if(ph.length)finish();else $('startmsg').textContent='None of those photos showed the sheet clearly.'};
 $('share').onclick=()=>navigator.share({files:[new File([window.__zip],'scan.zip',{type:'application/zip'})],title:'3D scan photos'}).catch(()=>{});
-$('reset').onclick=()=>{if(confirm('Delete all photos and start again?')){ph.length=0;covered.clear();show('start');ui()}};
+$('reset').onclick=()=>{if(confirm('Delete all photos and start again?')){ph.length=0;covered.clear();idbDo('clear');$('resume').hidden=true;show('start');ui()}};
 $('dome').width=$('dome').height=260;ui();
+if(!window.isSecureContext||!navigator.mediaDevices)$('startmsg').textContent='The camera needs the https page (the link from your start page). You can still add photos you already took.';
+(async()=>{const all=await idbDo('getAll');if(all&&all.length){$('resume').hidden=false;$('resume').textContent='Resume previous scan ('+all.length+' photos)';
+ $('resume').onclick=()=>{all.forEach(r=>{ph.push(r);covered.add(r.cell)});$('resume').hidden=true;ui();camOpen()}}})();
 window.__t={analyse,poseFrom,sheetCanvas,inv,ap,homog,addBlob,ph,covered,CELLS,cellOf,fMap,sep,drawDome,exportZip,posesJson};
 }</script></body></html>

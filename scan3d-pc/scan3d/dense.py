@@ -129,7 +129,11 @@ def crop_to_hull(V, ctx):
     return V[keep]
 
 
-def run_dense(cams, ctx, outdir, log, work=None):
+MODES = {"fast": (1000, "false", 8), "balanced": (1200, "true", 8), "best": (2000, "true", 10)}
+
+
+def run_dense(cams, ctx, outdir, log, work=None, mode="balanced"):
+    size, geom, nsrc = MODES.get(mode, MODES["balanced"])
     colmap = find_colmap()
     if not colmap:
         if sys.platform != "win32": raise RuntimeError("COLMAP not found (set SCAN3D_COLMAP to colmap executable).")
@@ -139,16 +143,16 @@ def run_dense(cams, ctx, outdir, log, work=None):
     write_workspace(cams, root, log)
     dense = os.path.join(root, "dense")
     sh(colmap, ["image_undistorter", "--image_path", "images", "--input_path", "sparse_manual", "--output_path", "dense", "--output_type", "COLMAP"], log, cwd=root)
-    nb = neighbours(cams)
+    nb = neighbours(cams, nsrc)
     with open(os.path.join(dense, "stereo", "patch-match.cfg"), "w") as f:
         for c, n in zip(cams, nb): f.write(c["file"] + "\n" + ", ".join(cams[j]["file"] for j in n) + "\n")
     dd = [float(np.linalg.norm(c["C"] - recon_obj())) for c in cams]; dmin = max(20.0, min(dd) - 140); dmax = max(dd) + 140
-    log("Dense stereo on the GPU (the slow step, roughly 10 to 40 minutes)…")
-    sh(colmap, ["patch_match_stereo", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--PatchMatchStereo.geom_consistency", "true",
-                "--PatchMatchStereo.depth_min", f"{dmin:.1f}", "--PatchMatchStereo.depth_max", f"{dmax:.1f}", "--PatchMatchStereo.max_image_size", "2000",
+    log("Dense stereo on the GPU (the slow step, roughly 5 to 25 minutes)…")
+    sh(colmap, ["patch_match_stereo", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--PatchMatchStereo.geom_consistency", geom,
+                "--PatchMatchStereo.depth_min", f"{dmin:.1f}", "--PatchMatchStereo.depth_max", f"{dmax:.1f}", "--PatchMatchStereo.max_image_size", str(size),
                 "--PatchMatchStereo.window_radius", "9", "--PatchMatchStereo.filter_min_ncc", "0.1", "--PatchMatchStereo.cache_size", "6"], log, cwd=root)
     log("Fusing depth maps…")
-    sh(colmap, ["stereo_fusion", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--input_type", "geometric", "--output_path", "dense/fused.ply",
+    sh(colmap, ["stereo_fusion", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--input_type", "geometric" if geom == "true" else "photometric", "--output_path", "dense/fused.ply",
                 "--StereoFusion.min_num_pixels", "2"], log, cwd=root)
     V, _ = read_ply(os.path.join(dense, "fused.ply")); log(f"  {len(V)} fused points")
     V = crop_to_hull(V, ctx); log(f"  {len(V)} points on the object")

@@ -212,8 +212,23 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None):
                per_photo=[dict(file=c["name"], tags=c["n"], tag_err_px=round(c["err"], 2)) for c in cams],
                caveats=["Visual hull: outside shape is measured, hollows/dents are filled in.", "Light/white objects on white paper may be cut away: use a contrasting object or mat.",
                         "Edges can be up to about 1 voxel (0.5 mm) plus photo blur off."])
+    rep["warnings"] = warnings(cams, rep)
     json.dump(rep, open(os.path.join(outdir, "report.json"), "w"), indent=1)
     log("Done."); return rep
+
+
+def warnings(cams, rep):
+    w = []; O = np.array([105.0, 137.5, 0.0])
+    el = np.array([np.degrees(np.arcsin(min(1, abs(c["C"][2] - O[2]) / np.linalg.norm(c["C"] - O)))) for c in cams])
+    az = np.array([np.degrees(np.arctan2(c["C"][1] - O[1], c["C"][0] - O[0])) % 360 for c in cams])
+    if len(cams) < 25: w.append(f"Only {len(cams)} usable photos. 40 or more gives a much better shape.")
+    if (el < 35).sum() < 6: w.append("Few low-angle photos (under 35 degrees): the height will be over-estimated. Add a ring of low shots.")
+    if (el > 70).sum() < 1: w.append("No photo from straight above: the top may be wrong.")
+    gaps = np.diff(np.sort(np.append(az, az.min() + 360)))
+    if gaps.max() > 70: w.append("Big gap in the walk-around (%d degrees without a photo). Fill it in." % gaps.max())
+    if np.mean([c["err"] for c in cams]) > 1.5: w.append("The tags fit poorly (blurry photos or a bent/crumpled sheet). Measurements may be off.")
+    if np.median([c["fgfrac"] for c in cams]) < 0.01: w.append("Almost no object found against the paper: a light or white object on white paper is cut away. Use a darker or more colourful object, or lay it on dark paper.")
+    return w
 
 
 def _overlay(cam, m):
