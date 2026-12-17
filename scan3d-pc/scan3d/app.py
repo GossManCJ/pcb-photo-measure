@@ -17,6 +17,7 @@ select{font:14px ui-monospace,Consolas,monospace;padding:10px;background:#fff;co
 <div id=d><div id=t><b style="font-size:22px">Drop the scan .zip from your phone here</b></div>
 <label class=b>Choose zip or photos<input id=f type=file multiple></label>
 <p>Detail: <select id=q><option value=fast>Fast (about 4 min, recommended)</option><option value=balanced>Balanced (about 17 min)</option><option value=best>Best (much slower)</option><option value=off>Quick model only (under 1 min)</option></select></p>
+<p>Sheet: <select id=sh><option value=auto>detect automatically</option><option value=a4>30-tag ring, printed on A4</option><option value=a3>30-tag ring, printed on A3</option><option value=legacy>old 6-tag sheet</option></select></p>
 <p class=m id=lan></p>
 <div id=lv style="border:1px solid #9fbac6;padding:12px;margin:12px 0;text-align:left;display:none"><b>Live scan: PC does the thinking, phone is just the camera</b>
 <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><img id=qr width=150 height=150 alt="">
@@ -32,7 +33,7 @@ fetch('/info').then(x=>x.json()).then(j=>{if(!j.live)return;document.getElementB
 fetch('/info').then(x=>x.json()).then(j=>{document.getElementById('lan').innerHTML=j.url?'Phone on the same Wi-Fi? Open <b>'+j.url+'</b> on it and choose the saved zip, no cable needed.':''});
 d.ondragover=e=>e.preventDefault();d.ondrop=e=>{e.preventDefault();go(e.dataTransfer.files)};f.onchange=()=>go(f.files);
 async function go(files){t.textContent='Uploading...';const fd=new FormData();for(const x of files)fd.append('p',x,x.name);
-const id=(await (await fetch('/run?mode='+q.value,{method:'POST',body:fd})).json()).id;follow(id)}
+const id=(await (await fetch('/run?mode='+q.value+'&sheet='+document.getElementById('sh').value,{method:'POST',body:fd})).json()).id;follow(id)}
 async function follow(id){
 for(;;){const j=await (await fetch('/s/'+id)).json();t.innerHTML='<b style="font-size:22px">'+(j.done?'Finished. Drop another scan to redo.':'Working... you can leave this open')+'</b>';
  let h='<pre>'+j.log.join('\\n')+'</pre>';
@@ -64,13 +65,13 @@ function mountHoles(id,tv){const H=document.getElementById('holes');H.hidden=fal
 </script>"""
 
 
-def work(jid, items, mode):
+def work(jid, items, mode, sheet="auto"):
     j = JOBS[jid]
     try:
         from . import recon
         out = os.path.join(WORK, jid, "out"); t0 = time.time(); log = lambda m: j["log"].append(f"[{int(time.time() - t0):4d}s] {m}"); ctx = {}
         if mode == "off": log("Detailed model switched off.")
-        rep = recon.run(recon.read_input(items), out, log=log, ctx=ctx); CTX[jid] = (ctx, out)
+        rep = recon.run(recon.read_input(items), out, log=log, ctx=ctx, sheet=sheet); CTX[jid] = (ctx, out)
         j["rep"] = rep; log("Quick model ready.")
         if mode == "off": j["done"] = True; return
         log("Building the detailed model with COLMAP (needs an NVIDIA GPU)…")
@@ -86,10 +87,10 @@ def work(jid, items, mode):
     j["done"] = True
 
 
-def start_job(items, mode):
+def start_job(items, mode, sheet="auto"):
     jid = str(int(time.time() * 1000)); os.makedirs(os.path.join(WORK, jid), exist_ok=True)
     JOBS[jid] = {"log": ["Received " + str(len(items)) + " photo(s)"], "done": False}
-    threading.Thread(target=work, args=(jid, items, mode if mode in ("fast", "balanced", "best", "off") else "fast"), daemon=True).start()
+    threading.Thread(target=work, args=(jid, items, mode if mode in ("fast", "balanced", "best", "off") else "fast", sheet), daemon=True).start()
     return jid
 
 
@@ -173,8 +174,9 @@ class H(BaseHTTPRequestHandler):
         raw = b"Content-Type: " + self.headers["Content-Type"].encode() + b"\r\n\r\n" + self.rfile.read(n)
         msg = email.parser.BytesParser(policy=email.policy.HTTP).parsebytes(raw)
         items = [(part.get_filename() or "photo.jpg", part.get_payload(decode=True)) for part in msg.iter_parts()]
-        mode = self.path.split("mode=")[-1] if "mode=" in self.path else "fast"
-        jid = start_job(items, mode)
+        from urllib.parse import urlparse, parse_qs
+        qs = parse_qs(urlparse(self.path).query); mode = (qs.get("mode") or ["fast"])[0]; sheet = (qs.get("sheet") or ["auto"])[0]
+        jid = start_job(items, mode, sheet if sheet in ("auto", "a4", "a3", "legacy") else "auto")
         self._send(200, json.dumps({"id": jid}).encode(), "application/json")
 
 

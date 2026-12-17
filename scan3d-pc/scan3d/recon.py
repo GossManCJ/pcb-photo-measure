@@ -10,14 +10,32 @@ import numpy as np, cv2
 DICT = cv2.aruco.DICT_4X4_50
 S = 15.0
 TL = {0: (20, 55), 1: (175, 55), 4: (20, 130), 5: (175, 130), 3: (20, 205), 2: (175, 205)}
-PAPER = (0, 0, 210, 297)
-WORK = (12.0, 38.0, 198.0, 246.0)          # x0,y0,x1,y1: where the object may stand (clear of title text)
-BARS = [(10, 86, 20, 194), (52, 246, 158, 254)]   # printed 100 mm rulers (x0,y0,x1,y1)
+LEGACY_WORK = (12.0, 38.0, 198.0, 246.0)   # x0,y0,x1,y1: where the object may stand on the old 6-tag sheet (clear of title text)
+LEGACY_BARS = [(10, 86, 20, 194), (52, 246, 158, 254)]   # its printed 100 mm rulers
+SHEET = {}
 
 
-def corners(i):
-    x, y = TL[i]
-    return np.array([[x, y, 0], [x + S, y, 0], [x + S, y + S, 0], [x, y + S, 0]], np.float32)
+def use_sheet(name):
+    """Select the marker sheet: 'legacy' (6 tags of 15 mm), 'a4' or 'a3' (30-tag ring, see sheets.py)."""
+    global SHEET, WORK, BARS
+    if name == "legacy":
+        SHEET = dict(name=name, tags={i: np.array([[x, y, 0], [x + S, y, 0], [x + S, y + S, 0], [x, y + S, 0]], np.float32) for i, (x, y) in TL.items()},
+                     work=LEGACY_WORK, bars=LEGACY_BARS, size=S)
+    else:
+        from .sheets import SHEETS
+        d = SHEETS[name]; t0 = next(iter(d["tags"].values()))
+        SHEET = dict(name=name, tags={i: np.array(c, np.float32) for i, c in d["tags"].items()}, work=tuple(d["work"]), bars=[], size=float(t0[1][0] - t0[0][0]))
+    WORK, BARS = SHEET["work"], SHEET["bars"]
+    SHEET["centre"] = np.array([(WORK[0] + WORK[2]) / 2, (WORK[1] + WORK[3]) / 2, 0.0])
+
+
+def obj_centre(): return SHEET["centre"]
+
+
+def corners(i): return SHEET["tags"][i]
+
+
+use_sheet("legacy")
 
 
 def load_images(paths_or_blobs, log=print, max_side=3000):
@@ -39,7 +57,7 @@ def detect(im):
     obj, img = [], []
     if ids is not None:
         for q, i in zip(c, ids.ravel()):
-            if int(i) in TL:
+            if int(i) in SHEET["tags"]:
                 obj.append(corners(int(i))); img.append(q.reshape(4, 2).astype(np.float32))
     return (np.concatenate(obj), np.concatenate(img), len(obj)) if obj else (None, None, 0)
 
@@ -80,8 +98,8 @@ def segment(cam):
         P = np.array([[x0, y0, 0], [x1, y0, 0], [x1, y1, 0], [x0, y1, 0]], np.float32)
         return cv2.projectPoints(P, rvec, t, K, dist)[0].reshape(-1, 2).astype(np.int32)
     valid = np.zeros((h, w), np.uint8); cv2.fillConvexPoly(valid, poly(*WORK), 1)
-    for i in TL:
-        x, y = TL[i]; cv2.fillConvexPoly(valid, poly(x - 4, y - 4, x + S + 4, y + S + 4), 0)
+    for c4 in SHEET["tags"].values():
+        cv2.fillConvexPoly(valid, poly(c4[:, 0].min() - 4, c4[:, 1].min() - 4, c4[:, 0].max() + 4, c4[:, 1].max() + 4), 0)
     for b in BARS: cv2.fillConvexPoly(valid, poly(*b), 0)
     hsv = cv2.cvtColor(im, cv2.COLOR_BGR2HSV); gray = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
     ring = valid.astype(bool)
@@ -141,7 +159,7 @@ def photo_consistency(cams, masks, box, step, hmax):
     for cam, (valid, fg) in zip(cams, masks):
         h, w = fg.shape; u, v, z = project(cam, Pc); ok = (z > 0) & (u >= 0) & (u < w) & (v >= 0) & (v < h)
         pm = np.zeros((h, w), np.uint8); pm[v[ok].astype(int), u[ok].astype(int)] = 1
-        k = max(3, int(step * cam["K"][0, 0] / max(1, np.linalg.norm(cam["C"] - np.array([105, 137.5, 0]))) * 1.3)) | 1
+        k = max(3, int(step * cam["K"][0, 0] / max(1, np.linalg.norm(cam["C"] - obj_centre())) * 1.3)) | 1
         pm = cv2.morphologyEx(pm, cv2.MORPH_CLOSE, np.ones((k, k), np.uint8)).astype(bool) & valid
         un = (pm | fg).sum(); out.append(float((pm & fg).sum() / un) if un else 0.0)
     return out
@@ -209,10 +227,28 @@ def write_obj(path, verts, faces, col):
         for t in faces + 1: f.write(f"f {t[0]} {t[1]} {t[2]}\n")
 
 
-def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None):
+def raw_ids(im):
+    g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY)
+    _, ids, _ = cv2.aruco.ArucoDetector(cv2.aruco.getPredefinedDictionary(DICT), cv2.aruco.DetectorParameters()).detectMarkers(g)
+    return [] if ids is None else [int(i) for i in ids.ravel()]
+
+
+def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None, sheet="auto"):
     """images: list of (name, jpeg bytes). Writes mesh files + report.json to outdir."""
     os.makedirs(outdir, exist_ok=True)
+    meta = {}
+    for n, d in images:
+        if n == "poses.json":
+            try: meta = json.loads(d)
+            except Exception: pass
+    images = [(n, d) for n, d in images if n != "poses.json"]
     log("Reading photos…"); ims = load_images(images, log)
+    if sheet == "auto": sheet = {"a4": "a4", "a3": "a3", "legacy": "legacy"}.get(str(meta.get("sheet_id", "")).lower())
+    if not sheet:
+        ids = [i for _, im in ims[:6] for i in raw_ids(im)]
+        sheet = "a4" if ids and max(ids) > 5 else "legacy"
+        log("  marker sheet: " + ("30-tag ring sheet, assuming it was printed on A4 (choose A3 on the page if you printed A3)" if sheet == "a4" else "old 6-tag sheet"))
+    use_sheet(sheet)
     log(f"Finding the marker sheet in {len(ims)} photos…"); cams, rms = calibrate(ims, log)
     log("Separating object from paper…")
     masks = [segment(c) for c in cams]
@@ -247,7 +283,7 @@ def run(images, outdir, log=print, hmax=120.0, fine=0.5, ctx=None):
     write_stl(os.path.join(outdir, "model.stl"), verts, faces); write_ply(os.path.join(outdir, "model.ply"), verts, faces, col); write_obj(os.path.join(outdir, "model.obj"), verts, faces, col)
     ext = verts.max(0) - verts.min(0)
     cv2.imwrite(os.path.join(outdir, "mask_example.jpg"), _overlay(cams[len(cams) // 2], masks[len(cams) // 2]))
-    rep = dict(units="mm", photos_used=len(cams), lens_fit_px=round(rms, 3), focal_px=round(float(cams[0]["K"][0, 0]), 1),
+    rep = dict(units="mm", sheet=SHEET["name"], photos_used=len(cams), lens_fit_px=round(rms, 3), focal_px=round(float(cams[0]["K"][0, 0]), 1),
                bbox_x_mm=round(float(ext[0]), 2), bbox_y_mm=round(float(ext[1]), 2), height_mm=round(float(ext[2]), 2),
                volume_cm3=round(float(vol.sum() * fine ** 3 / 1000), 2), triangles=int(len(faces)),
                per_photo=[dict(file=c["name"], tags=c["n"], tag_err_px=round(c["err"], 2)) for c in cams],
@@ -276,7 +312,7 @@ def top_view(cams, vol, org, step, outdir):
     ci = np.clip(((u / step).astype(int)) + 0, 0, i1 - i0 - 1) + i0; cj = np.clip(((v / step).astype(int)), 0, j1 - j0 - 1) + j0
     hh = top[ci, cj]; inside = fp[ci, cj]
     P = np.stack([(x0 + u).ravel(), (y0 + v).ravel(), (-hh).ravel()], 1).astype(np.float32)
-    O = np.array([105.0, 137.5, 0.0]); best = max(cams, key=lambda c: abs(c["C"][2]) / np.linalg.norm(c["C"] - O))
+    O = obj_centre(); best = max(cams, key=lambda c: abs(c["C"][2]) / np.linalg.norm(c["C"] - O))
     uu, vv, z = project(best, P); ih, iw = best["im"].shape[:2]; ok = (z > 0) & (uu >= 0) & (uu < iw - 1) & (vv >= 0) & (vv < ih - 1)
     img = np.full((H * W, 3), 200, np.uint8); img[ok] = best["im"][vv[ok].astype(int), uu[ok].astype(int)]; img = img.reshape(H, W, 3)
     cv2.imwrite(os.path.join(outdir, "top_view.jpg"), img, [cv2.IMWRITE_JPEG_QUALITY, 90])
@@ -328,7 +364,7 @@ def apply_holes(ctx, holes, outdir, log=print, max_height=None):
 
 
 def warnings(cams, rep):
-    w = []; O = np.array([105.0, 137.5, 0.0])
+    w = []; O = obj_centre()
     el = np.array([np.degrees(np.arcsin(min(1, abs(c["C"][2] - O[2]) / np.linalg.norm(c["C"] - O)))) for c in cams])
     az = np.array([np.degrees(np.arctan2(c["C"][1] - O[1], c["C"][0] - O[0])) % 360 for c in cams])
     if len(cams) < 25: w.append(f"Only {len(cams)} usable photos. 40 or more gives a much better shape.")
@@ -361,9 +397,10 @@ def read_input(path_or_bytes_list):
     """Accepts a .zip (photos + poses.json) or loose image files. Returns [(name, bytes)]."""
     out = []
     for name, data in path_or_bytes_list:
+        if name == "poses.json": out.append((name, data)); continue
         if name.lower().endswith(".zip"):
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 for n in z.namelist():
-                    if n.lower().endswith((".jpg", ".jpeg", ".png", ".heic")): out.append((os.path.basename(n), z.read(n)))
+                    if n.lower().endswith((".jpg", ".jpeg", ".png", ".heic")) or os.path.basename(n) == "poses.json": out.append((os.path.basename(n), z.read(n)))
         else: out.append((name, data))
     return out
