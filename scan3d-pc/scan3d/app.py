@@ -1,10 +1,10 @@
 """Double-click app: opens a page in your browser; drop the zip (or photos) from the phone scan, get a metric 3D model."""
-import io, json, os, tempfile, threading, time, traceback, webbrowser, zipfile
+import io, json, os, subprocess, sys, tempfile, threading, time, traceback, webbrowser, zipfile
 import email.parser, email.policy, ssl, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 WORK = os.path.join(tempfile.gettempdir(), "scan3d_runs"); os.makedirs(WORK, exist_ok=True)
-JOBS = {}; CTX = {}; HTTPS_PORT = 8767
+BOOT = time.time(); JOBS = {}; CTX = {}; HTTPS_PORT = 8767
 PAGE = """<!doctype html><meta charset=utf-8><title>Scan3D</title><meta name=viewport content="width=device-width,initial-scale=1">
 <style>*{box-sizing:border-box}body{font:16px system-ui,sans-serif;background:#eef4f7 linear-gradient(#d3e2e8 1px,transparent 1px) 0 0/48px 48px;color:#0a2230;margin:0;display:grid;place-items:center;min-height:100vh}
 #d{position:relative;background:#fffc;border:1px solid #9fbac6;padding:36px 26px;text-align:center;max-width:720px;width:92%;margin:16px;box-shadow:inset 0 0 0 1px #fff,0 0 40px -18px #00b8e6}
@@ -29,10 +29,11 @@ details{text-align:left;margin:8px 0}details pre{white-space:pre-wrap}</style>
 <div style="display:flex;gap:16px;align-items:center;flex-wrap:wrap"><img id=qr width=150 height=150 alt="">
 <div class=m>Scan the code with the phone camera, or open <b id=lvu></b>.<br>First time only the phone warns about the certificate: tap <b>Advanced</b>, then <b>Proceed</b> (the PC made its own certificate; nothing leaves your Wi-Fi).<br><span id=lvs></span></div></div></div>
 <div id=prg></div><div id=v3w hidden><canvas id=v3 style="width:100%;height:300px;display:block;border:1px solid #9fbac6;touch-action:none"></canvas><p class=m>3D preview: drag to turn, scroll to zoom. It updates as the model improves.</p></div>
-<div id=r></div><div id=holes hidden></div></div>
+<div id=r></div><p class=m id=ver style="font-size:12px"></p><div id=holes hidden></div></div>
 <script>
 //VIEWER//
 let V3=null,v3ver='';function show3d(url,ver){if(ver===v3ver)return;v3ver=ver;document.getElementById('v3w').hidden=false;V3=V3||Viewer(document.getElementById('v3'));loadMesh(V3,url+'?v='+ver)}
+fetch('/version').then(x=>x.json()).then(j=>{document.getElementById('ver').textContent='Scan3D version '+j.version+' · started '+j.started;window.__ver=j.version;setInterval(async()=>{try{const k=await (await fetch('/version')).json();if(k.version!==window.__ver||k.boot!==j.boot){if(!window.__busy)location.reload();else document.getElementById('ver').innerHTML='<b>A newer Scan3D is running. Reload this page.</b>'}}catch(e){}},5000)});
 const f=document.getElementById('f'),d=document.getElementById('d'),r=document.getElementById('r'),t=document.getElementById('t'),q=document.getElementById('q');
 fetch('/info').then(x=>x.json()).then(j=>{if(!j.live)return;document.getElementById('lv').style.display='block';document.getElementById('lvu').textContent=j.live;
  document.getElementById('qr').src='/qr.svg?u='+encodeURIComponent(j.live);
@@ -41,9 +42,9 @@ fetch('/info').then(x=>x.json()).then(j=>{if(!j.live)return;document.getElementB
   if(s.job&&!window.__liveJob){window.__liveJob=1;follow(s.job)}if(s.ver&&!s.job)show3d('/mesh/live/'+s.sid,'L'+s.ver)}catch(e){}},1500)});
 fetch('/info').then(x=>x.json()).then(j=>{document.getElementById('lan').innerHTML=j.url?'Phone on the same Wi-Fi? Open <b>'+j.url+'</b> on it and choose the saved zip, no cable needed.':''});
 d.ondragover=e=>e.preventDefault();d.ondrop=e=>{e.preventDefault();go(e.dataTransfer.files)};f.onchange=()=>go(f.files);
-async function go(files){t.textContent='Uploading...';const fd=new FormData();for(const x of files)fd.append('p',x,x.name);
+async function go(files){window.__busy=1;t.textContent='Uploading...';const fd=new FormData();for(const x of files)fd.append('p',x,x.name);
 const id=(await (await fetch('/run?mode='+q.value+'&sheet='+document.getElementById('sh').value,{method:'POST',body:fd})).json()).id;follow(id)}
-async function follow(id){
+async function follow(id){window.__busy=1;
 for(;;){const j=await (await fetch('/s/'+id)).json();
  t.innerHTML=j.error?'<div class="bn bad">Something went wrong</div>':j.done&&(j.detailed_error||(j.rep&&j.rep.detailed_error))?'<div class="bn warn">Quick model ready. The detailed model could not be built (details below).<a class=dl href="/f/'+id+'/result.zip">Download the quick model</a></div>':j.done?'<div class="bn ok">Done. Your 3D model is ready.<a class=dl href="/f/'+id+'/result.zip">Download STL, OBJ, PLY and report</a></div>':'<div class="bn run">Working... you can leave this open</div>';
  document.getElementById('prg').innerHTML=progressHTML(j.view,j.done,j.error);if(j.mesh_ver)show3d('/mesh/'+id,j.mesh_ver);
@@ -145,6 +146,7 @@ class H(BaseHTTPRequestHandler):
             if v in ("a4", "a3"):
                 from . import recon; recon.PREF["ring"] = v
             return self._send(200, b"{}", "application/json")
+        if p.split("?")[0] == "/version": return self._send(200, json.dumps(version_info()).encode(), "application/json")
         if p == "/info": return self._send(200, json.dumps({"url": lan_url(), "live": lan_url(True)}).encode(), "application/json")
         if p.startswith("/qr.svg"):
             try:
@@ -197,6 +199,9 @@ class H(BaseHTTPRequestHandler):
             if os.path.isfile(fp): return self._send(200, open(fp, "rb").read(), "image/jpeg")
         self._send(404, b"", "text/plain")
     def do_POST(self):
+        if self.path.split("?")[0] == "/shutdown":      # a newer Scan3D asks the old one to quit (same PC only)
+            if self.client_address[0] not in ("127.0.0.1", "::1", lan_ip()): return self._send(403, b"", "text/plain")
+            self._send(200, b'{"bye":true}', "application/json"); threading.Timer(0.3, lambda: os._exit(0)).start(); return
         n = int(self.headers.get("Content-Length") or 0)
         if self.path.startswith("/live/"):
             L = live_sessions(); q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); route = self.path.split("?")[0]; body = self.rfile.read(n)
@@ -228,6 +233,48 @@ class H(BaseHTTPRequestHandler):
         self._send(200, json.dumps({"id": jid}).encode(), "application/json")
 
 
+def version_info():
+    from .buildinfo import VERSION
+    return {"app": "Scan3D", "version": VERSION, "started": time.strftime("%Y-%m-%d %H:%M", time.localtime(BOOT)), "boot": BOOT}
+
+
+def _listening_pids(port):
+    """Windows: pids listening on a port (via netstat). Elsewhere: none."""
+    if sys.platform != "win32": return []
+    try:
+        out = subprocess.run(["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, creationflags=0x08000000).stdout
+        return sorted({int(l.split()[-1]) for l in out.splitlines() if f":{port} " in l and "LISTENING" in l})
+    except Exception: return []
+
+
+def take_over(port):
+    """Something already uses our port. If it is an older Scan3D, ask it to quit, and if it will not, end it. Returns True when it was an older Scan3D."""
+    import urllib.request
+    old = False
+    try:
+        info = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/version", timeout=2).read()); old = info.get("app") == "Scan3D"
+    except Exception:
+        try: old = b"<title>Scan3D" in urllib.request.urlopen(f"http://127.0.0.1:{port}/", timeout=2).read(4000)   # a version from before /version existed
+        except Exception: old = False
+    if not old: return False
+    print("An older Scan3D is still running. Replacing it...")
+    try: urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{port}/shutdown", data=b"", method="POST"), timeout=2).read()
+    except Exception: pass
+    time.sleep(1.2)
+    for pid in _listening_pids(port):
+        if pid != os.getpid(): subprocess.run(["taskkill", "/F", "/T", "/PID", str(pid)], capture_output=True, creationflags=0x08000000)
+    time.sleep(1.0)
+    return True
+
+
+def bind(port):
+    for attempt in range(3):
+        try: return QuietServer(("0.0.0.0", port), H)
+        except OSError as e:
+            if attempt == 2 or not take_over(port): raise SystemExit(f"Port {port} is in use by another program ({e}). Close it and start Scan3D again.")
+    return None
+
+
 def lan_ip():
     import socket
     try:
@@ -243,16 +290,16 @@ def lan_url(live=False):
 
 
 def main():
-    s = QuietServer(("0.0.0.0", 8766), H); s.daemon_threads = True
+    s = bind(8766); s.daemon_threads = True
     try:
         from .certs import make_cert
         cert, key = make_cert(WORK, lan_ip())
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert, key)
-        hs = QuietServer(("0.0.0.0", HTTPS_PORT), H); hs.daemon_threads = True; hs.socket = ctx.wrap_socket(hs.socket, server_side=True, do_handshake_on_connect=False)
+        hs = bind(HTTPS_PORT); hs.daemon_threads = True; hs.socket = ctx.wrap_socket(hs.socket, server_side=True, do_handshake_on_connect=False)
         threading.Thread(target=hs.serve_forever, daemon=True).start()
     except Exception as e:
         print("Live phone camera mode unavailable (HTTPS failed):", e)
     threading.Timer(0.8, lambda: webbrowser.open("http://127.0.0.1:8766")).start()
-    print("Scan3D running at http://127.0.0.1:8766  (close this window to quit)"); print("From a phone on the same Wi-Fi: " + (lan_url() or "(no network found)"))
+    print("Scan3D " + version_info()["version"] + " running at http://127.0.0.1:8766  (close this window to quit)"); print("From a phone on the same Wi-Fi: " + (lan_url() or "(no network found)"))
     print("Live scan with the phone camera: " + (lan_url(True) or "(no network found)"))
     s.serve_forever()

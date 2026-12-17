@@ -13,6 +13,8 @@ jobs:
       - uses: actions/setup-python@v5
         with: {python-version: "3.12"}
       - run: pip install -r requirements.txt pyinstaller
+      - shell: bash
+        run: echo "VERSION = \"${GITHUB_SHA::7} built $(date -u +%Y-%m-%d\ %H:%M) UTC\"" > scan3d/buildinfo.py
       - run: pyinstaller --onefile --name Scan3D --collect-all skimage --collect-submodules scipy --collect-all segno --collect-submodules cryptography Scan3D.py
       - uses: actions/upload-artifact@v4
         with: {name: Scan3D-windows, path: scan3d-pc/dist/Scan3D.exe}
