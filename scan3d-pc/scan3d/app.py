@@ -86,6 +86,11 @@ function mountHoles(id,tv){const H=document.getElementById('holes');H.hidden=fal
 
 class QuietServer(ThreadingHTTPServer):
     """Phones abort connections all the time (certificate warning, screen off): that is not an error worth a traceback."""
+    allow_reuse_address = False      # on Windows SO_REUSEADDR lets a second copy bind a port that is already in use, so an old Scan3D kept answering
+    def server_bind(self):
+        if sys.platform == "win32":
+            import socket; self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
     def handle_error(self, request, client_address):
         import sys
         e = sys.exc_info()[1]
