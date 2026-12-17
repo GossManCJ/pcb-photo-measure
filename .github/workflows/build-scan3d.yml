@@ -19,6 +19,7 @@ jobs:
       - run: python tests/takeover_test.py
       - run: python tests/live_http_test.py
       - run: python tests/live_test.py
+      - run: python tests/review_fixes_test.py
   win:
     needs: test
     runs-on: windows-latest

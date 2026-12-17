@@ -28,18 +28,22 @@ def detector():
     return _det
 
 
-def find_tags(gray):
-    """Returns dict id -> 4x2 float32 corners (image px). Tries the plain image, then a contrast-boosted one."""
-    out = {}
+def find_tags(gray, sess):
+    """Returns dict id -> 4x2 float32 corners (image px). Tries the plain image, then a contrast-boosted one.
+    The sheet is the one chosen on the PC page; on 'auto' ring tag ids switch it to the ring sheet and it stays there for the session
+    (ids 0-5 exist on both sheets, so seeing only those must never flip a ring sheet back to the old one)."""
+    out = {}; pref = recon.PREF["sheet"]
     with _det_lock:
         for g in (gray, cv2.createCLAHE(3.0, (8, 8)).apply(gray)):
             c, ids, _ = detector().detectMarkers(g)
+            if pref != "auto": sess.sheet = pref
+            elif ids is not None and len(ids) and ids.max() > 5: sess.sheet = recon.PREF["ring"]
+            recon.use_sheet(sess.sheet)
             if ids is not None:
-                want = recon.PREF["ring"] if ids.max() > 5 else "legacy"      # ring sheet has ids up to 29
-                if recon.SHEET["name"] != want: recon.use_sheet(want)
                 for q, i in zip(c, ids.ravel()):
                     if int(i) in recon.SHEET["tags"] and int(i) not in out: out[int(i)] = q.reshape(4, 2).astype(np.float32)
             if len(out) >= 4: break
+    recon.use_sheet(sess.sheet)
     return out
 
 
@@ -103,7 +107,7 @@ class Session:
         self.photos = []            # dict(name, data, az, el, sharp, cell)
         self.covered = set(); self.cur = None; self.steady = 0; self.f_samples = []; self.t0 = time.time()
         self.model = dict(state="idle", rep=None, log=[], at=0, error=None, job=None)
-        self.last_seen = time.time(); self.frames = 0
+        self.last_seen = time.time(); self.frames = 0; self.sheet = recon.PREF["sheet"] if recon.PREF["sheet"] != "auto" else "legacy"
 
     # ---- per preview frame -------------------------------------------------------------------------
     def frame(self, jpg):
@@ -111,7 +115,7 @@ class Session:
         im = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_GRAYSCALE)
         if im is None: return dict(error="bad image")
         h, w = im.shape
-        tags = find_tags(im); n = len(tags)
+        tags = find_tags(im, self); n = len(tags)
         res = dict(n=n, w=w, h=h, tags=[[[float(x) / w, float(y) / h] for x, y in q] for q in tags.values()])
         fh = float(np.median(self.f_samples)) * max(w, h) if len(self.f_samples) >= 4 else None
         p = pose(tags, w, h, fh) if n >= 2 else None
@@ -119,7 +123,7 @@ class Session:
         if p and n >= 3 and p["err"] < 1.5:
             self.f_samples.append(p["f"] / max(w, h)); self.f_samples = self.f_samples[-40:]
         res.update(self.guidance(p, was, n, im))
-        res["f_locked"] = len(self.f_samples) >= 4
+        res["f_stable"] = len(self.f_samples) >= 4
         res.update(self.state_brief())
         if p: res["cur"] = dict(az=p["az"], el=p["el"])
         return res
@@ -162,7 +166,7 @@ class Session:
         if im is None: return dict(ok=False, why="Could not read that photo.")
         g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY); h, w = g.shape
         small = cv2.resize(g, None, fx=1600 / max(w, h), fy=1600 / max(w, h), interpolation=cv2.INTER_AREA) if max(w, h) > 1600 else g
-        tags = find_tags(small)
+        tags = find_tags(small, self)
         if len(tags) < 3: return dict(ok=False, why="Sheet not clear enough in that photo (%d of 6 tags). Not kept." % len(tags), **self.state_brief())
         k = small.shape[1] / w
         p = pose({i: q / k for i, q in tags.items()}, w, h, float(np.median(self.f_samples)) * max(w, h) if len(self.f_samples) >= 4 else None)
@@ -191,7 +195,7 @@ class Session:
         m = self.model; t0 = time.time()
         try:
             ctx = {}; out = os.path.join(self.dir, "quick")
-            m["rep"] = recon.run(items, out, log=lambda s: m["log"].append(s), ctx=ctx); m["error"] = None
+            m["rep"] = recon.run(items, out, log=lambda s: m["log"].append(s), ctx=ctx, sheet=self.sheet); m["error"] = None
             m["secs"] = round(time.time() - t0, 1); m["ver"] = m.get("ver", 0) + 1
         except Exception as e:
             m["error"] = "%s: %s" % (type(e).__name__, str(e)[:200])
@@ -206,7 +210,9 @@ class Session:
     def finish(self, mode):
         """Hand every photo to the normal PC job (quick model + COLMAP) so the PC page shows progress."""
         if len(self.photos) < 5: return dict(error="Need at least 5 photos.")
-        jid = self.start_job([(p["name"], p["data"]) for p in self.photos], mode); self.model["job"] = jid
+        with self.lock:           # a retried Finish (slow Wi-Fi, double tap) must not start a second reconstruction
+            if self.model["job"]: return dict(job=self.model["job"], again=True)
+            jid = self.start_job([(p["name"], p["data"]) for p in self.photos], mode, self.sheet); self.model["job"] = jid
         return dict(job=jid)
 
 
