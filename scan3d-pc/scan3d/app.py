@@ -58,7 +58,7 @@ def work(jid, items, mode):
     j = JOBS[jid]
     try:
         from . import recon
-        out = os.path.join(WORK, jid, "out"); log = lambda m: j["log"].append(m); ctx = {}
+        out = os.path.join(WORK, jid, "out"); t0 = time.time(); log = lambda m: j["log"].append(f"[{int(time.time() - t0):4d}s] {m}"); ctx = {}
         if mode == "off": log("Detailed model switched off.")
         rep = recon.run(recon.read_input(items), out, log=log, ctx=ctx); CTX[jid] = (ctx, out)
         j["rep"] = rep; log("Quick model ready.")

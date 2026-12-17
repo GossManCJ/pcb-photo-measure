@@ -87,24 +87,33 @@ def neighbours(cams, k=8):
 def recon_obj(): return np.array([105.0, 137.5, 0.0])
 
 
+PLY_T = {"char": "i1", "int8": "i1", "uchar": "u1", "uint8": "u1", "short": "<i2", "int16": "<i2", "ushort": "<u2", "uint16": "<u2",
+         "int": "<i4", "int32": "<i4", "uint": "<u4", "uint32": "<u4", "float": "<f4", "float32": "<f4", "double": "<f8", "float64": "<f8"}
+
+
 def read_ply(path):
+    """Binary little-endian PLY with a vertex element and optionally triangle faces (list property of any int types)."""
     with open(path, "rb") as f:
         hdr = []
         while True:
             l = f.readline().decode("latin1").strip(); hdr.append(l)
             if l == "end_header": break
         body = f.read()
-    nv = nf = 0; props = []; fl = None; cur = None
+    if not any(h.startswith("format binary_little_endian") for h in hdr): raise RuntimeError("PLY is not binary little endian")
+    els = []; cur = None
     for l in hdr:
-        s = l.split()
-        if s[:2] == ["element", "vertex"]: nv = int(s[2]); cur = "v"
-        elif s[:2] == ["element", "face"]: nf = int(s[2]); cur = "f"
-        elif s[0] == "property" and cur == "v": props.append((s[2], {"float": "<f4", "double": "<f8", "uchar": "u1", "uint8": "u1", "int": "<i4", "float32": "<f4"}[s[1]]))
-        elif s[0] == "property" and cur == "f": fl = s
-    vd = np.dtype(props); V = np.frombuffer(body, vd, nv); off = nv * vd.itemsize; F = None
-    if nf and fl:
-        ct = {"uchar": "u1", "uint8": "u1"}[fl[2]]; it = {"int": "<i4", "uint": "<u4", "int32": "<i4", "uint32": "<u4"}[fl[3]]
-        fd = np.dtype([("n", ct), ("i", it, 3)]); F = np.frombuffer(body, fd, nf, off)["i"].astype(np.int64)
+        t = l.split()
+        if t[:1] == ["element"]: cur = dict(name=t[1], n=int(t[2]), props=[]); els.append(cur)
+        elif t[:1] == ["property"] and cur is not None: cur["props"].append(t[1:])
+    V = F = None; off = 0
+    for e in els:
+        if e["name"] == "vertex":
+            dt = np.dtype([(p[1], PLY_T[p[0]]) for p in e["props"]]); V = np.frombuffer(body, dt, e["n"], off); off += e["n"] * dt.itemsize
+        elif e["name"] == "face" and e["props"] and e["props"][0][0] == "list":
+            ct, it = PLY_T[e["props"][0][1]], PLY_T[e["props"][0][2]]; fd = np.dtype([("n", ct), ("i", it, 3)])
+            F = np.frombuffer(body, fd, e["n"], off)["i"].astype(np.int64); off += e["n"] * fd.itemsize
+        else:
+            raise RuntimeError("unsupported PLY element " + e["name"])
     return V, F
 
 
