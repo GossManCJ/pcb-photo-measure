@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     paths: ["pcb-processing/**", ".github/workflows/build-exe.yml"]
+permissions: {contents: write}
 jobs:
   win:
     runs-on: windows-latest
@@ -15,3 +16,10 @@ jobs:
       - run: pyinstaller --onefile --name PcbScan PcbScan.py
       - uses: actions/upload-artifact@v4
         with: {name: PcbScan-windows, path: pcb-processing/dist/PcbScan.exe}
+      - uses: softprops/action-gh-release@v2
+        if: github.ref == 'refs/heads/main'
+        with:
+          tag_name: pcbscan-latest
+          name: PcbScan for Windows (latest)
+          body: Download PcbScan.exe, double-click, drop your photos on the page that opens.
+          files: pcb-processing/dist/PcbScan.exe
