@@ -50,16 +50,7 @@ p.m{color:var(--mut)}
  <button id="back">Back to camera</button><button id="reset">Start over</button>
  <p class="m">The zip holds every photo and <b>poses.json</b> (where each photo was taken from, in millimetres). <b>Next:</b> on your Windows PC double-click <a href="https://github.com/GossManCJ/pcb-photo-measure/releases/download/scan3d-latest/Scan3D.exe" style="color:#59d4ff">Scan3D.exe</a> and drop this zip on its page (or open the address it shows on this phone, on the same Wi-Fi, and choose the zip). You get the size in mm and the 3D model. <a href="../start/" style="color:#59d4ff">All instructions</a></p>
 </div>
-<script>
-{
-const $=i=>document.getElementById(i);
-const TAGS=[{id:'TL',x:20,y:55},{id:'TR',x:175,y:55},{id:'ML',x:20,y:130},{id:'MR',x:175,y:130},{id:'BL',x:20,y:205},{id:'BR',x:175,y:205}];
-const ROWS={TL:['######','#.#..#','##.#.#','###..#','###.##','######'],TR:['######','######','#....#','#.##.#','#.#.##','######'],
- ML:['######','##.#.#','##.###','#.##.#','#...##','######'],MR:['######','##...#','#.##.#','#..###','#..#.#','######'],
- BL:['######','#.##.#','#.##.#','##.###','##..##','######'],BR:['######','###..#','###..#','###.##','#..#.#','######']};
-TAGS.forEach(t=>t.b=ROWS[t.id].join('').split('').map(c=>c==='#'?1:0));
-const FRAME=[[20,55],[190,55],[190,220],[20,220]];
-
+<script id="det" type="text/plain">
 /* ---------- math ---------- */
 const D=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1]);
 function solve(A,b){const n=b.length,M=A.map((r,i)=>[...r,b[i]]);
@@ -86,43 +77,44 @@ function fit(P){ // circle least squares (Kasa), centred
  const s=solve(A,b);if(!s)return null;const x=-s[0]/2,y=-s[1]/2,r2=x*x+y*y-s[2];return r2>0?{x:x+mx,y:y+my,r:Math.sqrt(r2)}:null;}
 const area=P=>{let s=0;P.forEach((p,i)=>{const q=P[(i+1)%P.length];s+=p[0]*q[1]-q[0]*p[1]});return s/2};
 
-/* ---------- image helpers ---------- */
-let gcv;
-function gray(src,max){const sw=src.videoWidth||src.width,sh=src.videoHeight||src.height,k=Math.max(1,Math.max(sw,sh)/max),w=Math.round(sw/k),h=Math.round(sh/k);
- gcv=gcv||document.createElement('canvas');gcv.width=w;gcv.height=h;const x=gcv.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,w,h);
- const d=x.getImageData(0,0,w,h).data,g=new Uint8Array(w*h);for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8;
- return{g,w,h,k:sw/w};}
+
+/* ---------- image helpers (no DOM: runs on the page and in the worker) ---------- */
+function toGray(d,w,h){const g=new Uint8Array(w*h);for(let i=0,j=0;i<g.length;i++,j+=4)g[i]=(d[j]*77+d[j+1]*150+d[j+2]*29)>>8;return g}
+function boxDown(G,max){const m=Math.max(G.w,G.h),f=Math.round(m/max);if(f<2)return G;
+ const w=Math.floor(G.w/f),h=Math.floor(G.h/f),g=new Uint8Array(w*h),n=f*f;
+ for(let y=0;y<h;y++)for(let x=0;x<w;x++){let s=0;for(let j=0;j<f;j++){const o=(y*f+j)*G.w+x*f;for(let i=0;i<f;i++)s+=G.g[o+i]}g[y*w+x]=s/n}
+ return{g,w,h,k:G.k*f};}
 function smp(G,x,y){const{g,w,h}=G;if(x<0||y<0||x>=w-1||y>=h-1)return-1;const x0=x|0,y0=y|0,fx=x-x0,fy=y-y0,i=y0*w+x0;
  return(g[i]*(1-fx)+g[i+1]*fx)*(1-fy)+(g[i+w]*(1-fx)+g[i+w+1]*fx)*fy;}
-
-/* ---------- marker detection ---------- */
+const SZ=t=>t.size||15;
+function sharpOf(G0){const G=boxDown(G0,1000),{g,w,h}=G;let s=0,n=0;for(let y=1;y<h-1;y+=2)for(let x=1;x<w-1;x+=2){const i=y*w+x;s+=Math.abs(g[i+1]-g[i-1])+Math.abs(g[i+w]-g[i-w]);n++}return s/n}
 function quads(G){
  const{g,w,h}=G,W=w+1,I=new Float64Array(W*(h+1));
  for(let y=0;y<h;y++){let s=0;for(let x=0;x<w;x++){s+=g[y*w+x];I[(y+1)*W+x+1]=I[y*W+x+1]+s;}}
  const r=Math.max(6,Math.round(Math.max(w,h)/28)),bin=new Uint8Array(w*h);
  for(let y=0;y<h;y++){const y0=Math.max(0,y-r),y1=Math.min(h,y+r+1);for(let x=0;x<w;x++){const x0=Math.max(0,x-r),x1=Math.min(w,x+r+1);
   const m=(I[y1*W+x1]-I[y0*W+x1]-I[y1*W+x0]+I[y0*W+x0])/((y1-y0)*(x1-x0));if(g[y*w+x]<m-8)bin[y*w+x]=1;}}
- const lab=new Int32Array(w*h),st=new Int32Array(w*h),out=[],minA=Math.max(60,w*h*2e-5),maxA=w*h*.08;let n=0;
+ const lab=new Int32Array(w*h),st=new Int32Array(w*h),out=[],minA=Math.max(24,w*h*1.2e-5),maxA=w*h*.08;let n=0;
  for(let i=0;i<w*h;i++){if(!bin[i]||lab[i])continue;n++;let sp=0,cnt=0,x0=w,x1=0,y0=h,y1=0;st[sp++]=i;lab[i]=n;
   while(sp){const p=st[--sp],x=p%w,y=(p-x)/w;cnt++;if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y;
    if(x>0&&bin[p-1]&&!lab[p-1]){lab[p-1]=n;st[sp++]=p-1}if(x<w-1&&bin[p+1]&&!lab[p+1]){lab[p+1]=n;st[sp++]=p+1}
    if(y>0&&bin[p-w]&&!lab[p-w]){lab[p-w]=n;st[sp++]=p-w}if(y<h-1&&bin[p+w]&&!lab[p+w]){lab[p+w]=n;st[sp++]=p+w}}
-  const bw=x1-x0+1,bh=y1-y0+1;if(cnt<minA||cnt>maxA||bw<10||bh<10||bw>2.5*bh||bh>2.5*bw||x0<1||y0<1||x1>w-2||y1>h-2)continue;
+  const bw=x1-x0+1,bh=y1-y0+1;if(cnt<minA||cnt>maxA||Math.max(bw,bh)<9||Math.min(bw,bh)<3.5||bw>7*bh||bh>7*bw||x0<1||y0<1||x1>w-2||y1>h-2)continue;
   const B=[];for(let y=y0;y<=y1;y++)for(let x=x0;x<=x1;x++){const p=y*w+x;if(lab[p]!==n)continue;if(lab[p-1]!==n||lab[p+1]!==n||lab[p-w]!==n||lab[p+w]!==n)B.push([x,y]);}
   const c=[(x0+x1)/2,(y0+y1)/2],far=(o,f)=>{let b=null,m=-1e9;for(const q of B){const v=f(q);if(v>m){m=v;b=q}}return b};
   const p1=far(c,q=>D(q,c)),p2=far(c,q=>D(q,p1)),sd=q=>(p2[0]-p1[0])*(q[1]-p1[1])-(p2[1]-p1[1])*(q[0]-p1[0]);
   const p3=far(c,sd),p4=far(c,q=>-sd(q));let Q=[p1,p3,p2,p4];
   const qa=Math.abs(area(Q));if(qa<cnt*.9||qa>bw*bh*1.05)continue;
-  const sides=Q.map((p,i)=>D(p,Q[(i+1)%4])),mn=Math.min(...sides),mx=Math.max(...sides);if(mn<8||mx>mn*2.2)continue;
+  const sides=Q.map((p,i)=>D(p,Q[(i+1)%4])),mn=Math.min(...sides),mx=Math.max(...sides);if(mn<4||mx>mn*7)continue;
   const m=[(p1[0]+p2[0]+p3[0]+p4[0])/4,(p1[1]+p2[1]+p3[1]+p4[1])/4];
   Q.sort((a,b)=>Math.atan2(a[1]-m[1],a[0]-m[0])-Math.atan2(b[1]-m[1],b[0]-m[0]));
   out.push(Q.map(p=>[p[0]+.5,p[1]+.5]));}
  return out;}
-function refine(G,Q){ // subpixel corners from edge line fits
+function refine(G,Q,Rmin){ // subpixel corners from edge line fits
  const m=[Q.reduce((s,p)=>s+p[0],0)/4,Q.reduce((s,p)=>s+p[1],0)/4],L=[];let widths=[],con=[];
  for(let i=0;i<4;i++){const a=Q[i],b=Q[(i+1)%4],len=D(a,b),t=[(b[0]-a[0])/len,(b[1]-a[1])/len];let nv=[-t[1],t[0]];
   const mid=[(a[0]+b[0])/2,(a[1]+b[1])/2];if((mid[0]-m[0])*nv[0]+(mid[1]-m[1])*nv[1]<0)nv=[-nv[0],-nv[1]];
-  const R=Math.max(2,len*.1),pts=[];
+  const R=Math.max(Rmin||2,len*.1),pts=[];
   for(let s=.18;s<=.82;s+=.04){const o=[a[0]+(b[0]-a[0])*s,a[1]+(b[1]-a[1])*s],pr=[];
    for(let d=-R;d<=R;d+=.5)pr.push(smp(G,o[0]+nv[0]*d,o[1]+nv[1]*d));if(pr.some(v=>v<0))continue;
    const lo=Math.min(...pr),hi=Math.max(...pr);if(hi-lo<25)continue;const th=(lo+hi)/2;let best=null;
@@ -143,22 +135,71 @@ function decode(G,Q){
   if(v.some(x=>x<0))continue;const lo=Math.min(...v),hi=Math.max(...v);if(hi-lo<30)continue;const th=(lo+hi)/2,bits=v.map(x=>x<th?1:0);
   for(const t of TAGS){let e=0;for(let i=0;i<36;i++)if(bits[i]!==t.b[i])e++;if(e<=1&&(!best||e<best.e))best={t,e,o};}}
  return best;}
-function findSheet(Gs,Gf){ // Gs: small gray for search, Gf: gray to refine on (same image)
- const k=Gs.k/Gf.k,found={};let widths=[],con=[];
- for(const q of quads(Gs)){const qs=q.map(p=>[p[0]*k,p[1]*k]);const m=decode(Gf,qs);if(!m)continue;
-  const r=refine(Gf,m.o);const prev=found[m.t.id];if(prev&&prev.e<=m.e)continue;found[m.t.id]={t:m.t,e:m.e,o:r.Q};widths.push(...r.widths);con.push(...r.con);}
- const list=Object.values(found);if(list.length<2)return{n:list.length,list};
- const src=[],dst=[];for(const f of list){const{x,y}=f.t;[[x,y],[x+15,y],[x+15,y+15],[x,y+15]].forEach((p,i)=>{dst.push(p);src.push([f.o[i][0]*Gf.k,f.o[i][1]*Gf.k])})}
- const H=homog(src,dst);if(!H)return{n:list.length,list};
- const rms=Math.sqrt(src.reduce((s,p,i)=>s+D(ap(H,p),dst[i])**2,0)/src.length);
+
+function predictQ(H,t,G){ // where a tag should be in G (grey px) given a sheet->image fit; null if not fully in view
+ const Hi=inv(H),s=SZ(t),Q=[[t.x,t.y],[t.x+s,t.y],[t.x+s,t.y+s],[t.x,t.y+s]].map(p=>{const q=ap(Hi,p);return[q[0]/G.k,q[1]/G.k]});
+ for(const q of Q)if(!(q[0]>2&&q[1]>2&&q[0]<G.w-3&&q[1]<G.h-3))return null;
+ const sd=Q.map((p,i)=>D(p,Q[(i+1)%4]));if(Math.min(...sd)<4.5)return null;return Q;}
+function fitSheet(list,K){ // list of {t,o(grey px)}; K grey px -> source px. Drops one clear outlier tag.
+ for(let pass=0;pass<2;pass++){
+  const src=[],dst=[],own=[];for(const f of list){const{x,y}=f.t,s=SZ(f.t);[[x,y],[x+s,y],[x+s,y+s],[x,y+s]].forEach((p,i)=>{dst.push(p);src.push([f.o[i][0]*K,f.o[i][1]*K]);own.push(f)})}
+  const H=homog(src,dst);if(!H)return null;
+  const err=src.map((p,i)=>D(ap(H,p),dst[i])),rms=Math.sqrt(err.reduce((a,v)=>a+v*v,0)/err.length);
+  if(pass===0&&list.length>=4&&rms>.8){const per=list.map(f=>{const e=err.filter((_,i)=>own[i]===f);return Math.sqrt(e.reduce((a,v)=>a+v*v,0)/e.length)}),ix=per.indexOf(Math.max(...per)),so=[...per].sort((a,b)=>b-a);
+   if(so[0]>2.5*so[1]&&so[0]>1){list=list.filter((_,i)=>i!==ix);continue}}
+  return{H,rms,src,dst,list};}
+ return null;}
+/* Gs: grey used to search for tags, Gf: grey used to read and refine them (Gs may equal Gf).
+   o.H: previous sheet->image fit (source px): tags are predicted from it and only re-read, no global search, unless that fails. */
+function findSheet(Gs,Gf,o){o=o||{};const found={};let widths=[],con=[],tracked=0;
+ const put=(m,r)=>{const pv=found[m.t.id];if(pv&&pv.e<=m.e)return;found[m.t.id]={t:m.t,e:m.e,o:r.Q};widths.push(...r.widths);con.push(...r.con)};
+ const fill=H=>{let n=0;for(const t of TAGS){if(found[t.id])continue;const Q=predictQ(H,t,Gf);if(!Q)continue;
+  let m=decode(Gf,Q),r;
+  if(m&&m.t.id===t.id)r=refine(Gf,m.o,3);else{const rr=refine(Gf,Q,3);m=decode(Gf,rr.Q);if(!m||m.t.id!==t.id)continue;r=refine(Gf,m.o,3)}
+  const rm=decode(Gf,r.Q);put(rm&&rm.t.id===t.id?rm:m,r);n++}return n};
+ if(o.H)tracked=fill(o.H);
+ const search=(Gx)=>{const k=Gx.k/Gf.k;for(const q of quads(Gx)){const qs=q.map(p=>[p[0]*k,p[1]*k]);const m=decode(Gf,qs);if(!m)continue;put(m,refine(Gf,m.o))}};
+ if(Object.keys(found).length<3){search(Gs);if(Object.keys(found).length<4&&Gs!==Gf)search(Gf)}
+ let list=Object.values(found);if(list.length<2)return{n:list.length,list};
+ let fs=fitSheet(list,Gf.k);if(!fs)return{n:list.length,list};
+ if(fs.list.length>=3&&fs.list.length<TAGS.length&&fill(fs.H)){const f2=fitSheet(Object.values(found),Gf.k);if(f2&&f2.rms<Math.max(.3,fs.rms*1.5))fs=f2}
+ if(o.polish&&fs.list.length>=3){ // second pass: re-read every tag with tight windows predicted from the fit
+  const L2=[];for(const f of fs.list){const Q=predictQ(fs.H,f.t,Gf);if(!Q){L2.push(f);continue}const r=refine(Gf,Q,2),m=decode(Gf,r.Q);L2.push(m&&m.t.id===f.t.id&&r.Q!==Q?{t:f.t,e:m.e,o:m.o}:f)}
+  const f2=fitSheet(L2,Gf.k);if(f2&&f2.rms<=fs.rms*1.05)Object.assign(fs,f2)}
  widths.sort((a,b)=>a-b);const blur=widths.length?widths[widths.length>>1]*Gf.k:0;
  const ct=con.length?con.reduce((s,c)=>s+(c[1]-c[0]),0)/con.length:0;
- return{n:list.length,list,H,rms,blur,ct,src,dst,K:Gf.k};}
+ return{n:fs.list.length,list:fs.list,H:fs.H,rms:fs.rms,blur,ct,src:fs.src,dst:fs.dst,K:Gf.k,tracked};}
+/* one live frame. st carries the tracker between frames. G: grey {g,w,h,k}. */
+function liveFrame(G,st){const t0=performance.now(),r=findSheet(G,G,{H:st.H});
+ st.H=r.H&&r.n>=3?r.H:null;
+ const out={n:r.n,list:r.list.map(f=>({id:f.t.id,e:f.e,o:f.o.map(p=>[p[0]*G.k,p[1]*G.k])})),H:r.H||null,rms:r.rms,blur:r.blur,tracked:r.tracked||0,ms:performance.now()-t0};return out}
+function stillFrame(Gf){const t0=performance.now(),Gs=boxDown(Gf,900),r=findSheet(Gs,Gf,{polish:true});
+ return{n:r.n,list:(r.list||[]).map(f=>({id:f.t.id,e:f.e,o:f.o.map(p=>[p[0]*Gf.k,p[1]*Gf.k])})),H:r.H||null,rms:r.rms,blur:r.blur,sharp:sharpOf(Gf),ms:performance.now()-t0}}
+return{D,solve,ap,inv,mul,homog,area,smp,toGray,boxDown,quads,refine,decode,findSheet,liveFrame,stillFrame,sharpOf};
+</script>
+<script>
+{
+const $=i=>document.getElementById(i);
+const TAGS=[{id:'TL',x:20,y:55},{id:'TR',x:175,y:55},{id:'ML',x:20,y:130},{id:'MR',x:175,y:130},{id:'BL',x:20,y:205},{id:'BR',x:175,y:205}];
+const ROWS={TL:['######','#.#..#','##.#.#','###..#','###.##','######'],TR:['######','######','#....#','#.##.#','#.#.##','######'],
+ ML:['######','##.#.#','##.###','#.##.#','#...##','######'],MR:['######','##...#','#.##.#','#..###','#..#.#','######'],
+ BL:['######','#.##.#','#.##.#','##.###','##..##','######'],BR:['######','###..#','###..#','###.##','#..#.#','######']};
+TAGS.forEach(t=>t.b=ROWS[t.id].join('').split('').map(c=>c==='#'?1:0));
+const FRAME=[[20,55],[190,55],[190,220],[20,220]];
 
-function sheetCanvas(k,board){const c=document.createElement('canvas');c.width=210*k;c.height=297*k;const g=c.getContext('2d');g.scale(k,k);
- g.fillStyle='#f6f6f1';g.fillRect(0,0,210,297);g.fillStyle='#1d2b36';g.font='7px Inter,sans-serif';g.fillText('PCB / Planar calibration',20,22);
+/* detection core lives in <script id="det"> so the same code runs on the page and in a Web Worker */
+const DET=new Function('TAGS',document.getElementById('det').textContent)(TAGS);
+const{D,solve,ap,inv,mul,homog,area,smp}=DET;
+const quads=DET.quads,decode=DET.decode,refine=DET.refine,findSheet=DET.findSheet;
+/* ---------- image helpers ---------- */
+let gcv;
+function gray(src,max){const sw=src.videoWidth||src.width,sh=src.videoHeight||src.height,k=Math.max(1,Math.max(sw,sh)/max),w=Math.round(sw/k),h=Math.round(sh/k);
+ gcv=gcv||document.createElement('canvas');gcv.width=w;gcv.height=h;const x=gcv.getContext('2d',{willReadFrequently:true});x.drawImage(src,0,0,w,h);
+ return{g:DET.toGray(x.getImageData(0,0,w,h).data,w,h),w,h,k:sw/w};}
+function sheetCanvas(k,board){const c=document.createElement('canvas');c.width=SHEET.w*k;c.height=SHEET.h*k;const g=c.getContext('2d');g.scale(k,k);
+ g.fillStyle='#f6f6f1';g.fillRect(0,0,SHEET.w,SHEET.h);g.fillStyle='#1d2b36';g.font='7px Inter,sans-serif';g.fillText('PCB / Planar calibration',20,22);
  g.font='3px Inter,sans-serif';g.fillText('A4 Print at 100%. Check both bars before use. Keep all six tags flat and visible.',20,31);
- for(const t of TAGS){g.fillStyle='#111';t.b.forEach((v,i)=>{if(v)g.fillRect(t.x+(i%6)*2.5-.01,t.y+Math.floor(i/6)*2.5-.01,2.52,2.52)})}
+ for(const t of TAGS){const cs=(t.size||15)/6;g.fillStyle='#111';t.b.forEach((v,i)=>{if(v)g.fillRect(t.x+(i%6)*cs-.01,t.y+Math.floor(i/6)*cs-.01,cs+.02,cs+.02)})}
  g.strokeStyle='#222';g.lineWidth=.3;g.beginPath();g.moveTo(55,250);g.lineTo(155,250);g.moveTo(55,248);g.lineTo(55,252);g.moveTo(155,248);g.lineTo(155,252);
  g.moveTo(15,90);g.lineTo(15,190);g.moveTo(13,90);g.lineTo(17,90);g.moveTo(13,190);g.lineTo(17,190);g.stroke();
  if(board){const X=55,Y=97;g.fillStyle='#0003';g.fillRect(X+1.2,Y+1.4,100,80);g.fillStyle='#0b6b42';g.fillRect(X,Y,100,80);
@@ -169,6 +210,7 @@ function sheetCanvas(k,board){const c=document.createElement('canvas');c.width=2
   g.fillStyle='#eef';g.font='3.2px Inter,sans-serif';g.fillText('SAMPLE BOARD  100 x 80',X+8,Y+12);}
  return c;}
 /* ---------- 3D guided capture ---------- */
+const SHEET={w:210,h:297};
 const O=[105,137.5,0];                       // dome centre = middle of the sheet (where the object sits)
 const RINGS=[{lo:15,hi:35,n:12},{lo:35,hi:55,n:12},{lo:55,hi:75,n:8},{lo:75,hi:90,n:1}];
 const CELLS=[];RINGS.forEach((r,ri)=>{for(let k=0;k<r.n;k++)CELLS.push({ri,k,az:r.n>1?(k+.5)*360/r.n:0,el:r.n>1?(r.lo+r.hi)/2:90})});
@@ -195,13 +237,34 @@ function poseFrom(H,W,Hh,noPush){
  const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
  const C=[-dot(r1,t),-dot(r2,t),-dot(r3,t)],v=[C[0]-O[0],C[1]-O[1],C[2]-O[2]],d=Math.hypot(...v);
  return{C,f,fEst:fe,dist:d,az:((deg(Math.atan2(v[1],v[0]))%360)+360)%360,el:deg(Math.asin(Math.min(1,Math.abs(v[2])/d)))};}
-function analyse(src,hi){
- const W=src.videoWidth||src.width,Hh=src.videoHeight||src.height,Gs=gray(src,720),Gf=hi?gray(src,2400):Gs,r=findSheet(Gs,Gf);
- const a={r,W,Hh,Gs,n:r.n,ok:false};
+function fromRes(r,W,Hh){const a={r,W,Hh,n:r.n,ok:false,sharp:r.sharp};
  if(r.H&&r.n>=2){a.p=poseFrom(r.H,W,Hh);a.rms=r.rms;a.ok=true;
   const c=ap(inv(r.H),O);a.obj=[c[0]/W-.5,c[1]/Hh-.5]}   // where the sheet centre is in the frame (-.5..+.5)
  return a}
-function sharp(src){const G=gray(src,1000),{g,w,h}=G;let s=0,n=0;for(let y=1;y<h-1;y+=2)for(let x=1;x<w-1;x+=2){const i=y*w+x;s+=Math.abs(g[i+1]-g[i-1])+Math.abs(g[i+w]-g[i-w]);n++}return s/n}
+function analyse(src,hi){ // synchronous, whole job on the page (tests, and phones without Web Worker)
+ const W=src.videoWidth||src.width,Hh=src.videoHeight||src.height,Gf=gray(src,hi?2400:1280);
+ return fromRes(hi?DET.stillFrame(Gf):DET.liveFrame(Gf,{H:null}),W,Hh)}
+/* ---------- detection worker ---------- */
+const WTAIL=`
+const st={H:null};onmessage=e=>{const m=e.data;if(m.type==='reset'){st.H=null;return}
+ const G={g:DET.toGray(new Uint8ClampedArray(m.buf),m.w,m.h),w:m.w,h:m.h,k:m.k};
+ const r=m.type==='still'?DET.stillFrame(G):DET.liveFrame(G,st);r.id=m.id;postMessage(r)};`;
+let wk=null,wTried=false,msgId=0;const pend=new Map();
+function getWorker(){if(wk||wTried)return wk;wTried=true;
+ try{const src='const DET=(function(TAGS){'+$('det').textContent+'})('+JSON.stringify(TAGS)+');'+WTAIL;
+  wk=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
+  wk.onmessage=e=>{const f=pend.get(e.data.id);if(f){pend.delete(e.data.id);f(e.data)}};
+  wk.onerror=()=>{wk=null;for(const f of pend.values())f({n:0,list:[],H:null});pend.clear()}}catch(e){wk=null}
+ return wk}
+function dropWorker(){if(wk){wk.terminate();wk=null}wTried=false;pend.clear()}
+const ask=(m,tr)=>new Promise(r=>{m.id=++msgId;pend.set(m.id,r);wk.postMessage(m,tr)});
+let pcv=null,pcx=null;
+function grab(src,max){const W=src.videoWidth||src.width,Hh=src.videoHeight||src.height,k=Math.max(1,Math.max(W,Hh)/max),w=Math.round(W/k),h=Math.round(Hh/k);
+ if(!pcv)pcv=document.createElement('canvas');if(pcv.width!==w||pcv.height!==h){pcv.width=w;pcv.height=h;pcx=pcv.getContext('2d',{willReadFrequently:true})}
+ pcx.drawImage(src,0,0,w,h);return{id:pcx.getImageData(0,0,w,h),w,h,k:W/w,W,Hh}}
+async function analyseStill(bmp){ // full-size photo: done off the page's thread when possible
+ if(getWorker()){const g=grab(bmp,2400),r=await ask({type:'still',buf:g.id.data.buffer,w:g.w,h:g.h,k:g.k},[g.id.data.buffer]);return fromRes(r,g.W,g.Hh)}
+ return analyse(bmp,true)}
 
 /* ---------- keep photos if the page reloads ---------- */
 let dbp=null;const db=()=>dbp=dbp||new Promise((res,rej)=>{const q=indexedDB.open('scan3d',1);q.onupgradeneeded=()=>q.result.createObjectStore('p',{keyPath:'name'});q.onsuccess=()=>res(q.result);q.onerror=()=>rej(q.error)});
@@ -243,7 +306,7 @@ async function takeStill(){let b=null;const tr=stream&&stream.getVideoTracks()[0
  return b}
 async function addBlob(b,name){
  let bmp;try{bmp=await createImageBitmap(b)}catch(e){return{ok:false,why:'Could not read that image'}}
- const a=analyse(bmp,true),s=sharp(bmp);
+ const a=await analyseStill(bmp),s=a.sharp;
  if(!a.ok||a.n<3){bmp.close&&bmp.close();return{ok:false,why:'Sheet not clear enough in that photo ('+a.n+' of 6 tags). Not kept.'}}
  if(ph.length>=3&&s<.55*med(ph.map(p=>p.sharp))){bmp.close&&bmp.close();return{ok:false,why:'That photo is blurry. Not kept: hold still.'}}
  const cell=cellOf(a.p.az,a.p.el),near=ph.reduce((m,p)=>Math.min(m,sep(p,a.p)),999);
@@ -252,33 +315,49 @@ async function addBlob(b,name){
  covered.add(cell);bmp.close&&bmp.close();idbDo('put',ph[ph.length-1]);return{ok:true,cell,near}}
 async function shoot(manual){if(busy||!stream)return;busy=true;try{flashShot();beep();const b=await takeStill();const r=await addBlob(b);
  if(r.ok){say(r.near>30&&r.near<999?'Saved, but the gap to your nearest photo is '+Math.round(r.near)+'°. Take one in between for overlap.':'Saved '+ph.length+'. '+(covered.size===CELLS.length?'Full dome covered!':''),r.near>30&&r.near<999?'warn':'ok');}
- else say(r.why,'bad');ui()}finally{busy=false;steady=0}}
+ else say(r.why,'bad');ui()}finally{busy=false;hist=[]}}
 function stats(){const ring=RINGS.map((r,ri)=>CELLS.filter((c,i)=>c.ri===ri&&covered.has(i)).length+'/'+r.n);return ring}
 function ui(){const n=covered.size,tot=CELLS.length;$('prog').textContent=ph.length+' photos · '+n+'/'+tot+' angles';
  $('bar').style.width=(100*n/tot)+'%';$('done').disabled=ph.length<3;$('done').textContent=n>=Math.ceil(tot*.8)?'Finish ✓':'Finish';
  $('done').classList.toggle('pri',n>=Math.ceil(tot*.8));drawDome(nextTarget())}
 
 /* ---------- live loop ---------- */
+const CAP=1600,HOLD_MS=280,HOLD_MOVE=.015;     // detection frame size; how long and how still counts as "holding still"
+let inflight=false,lastA=null,hist=[],domeKey='',lastMsg='';
 async function camOpen(){try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:3840},height:{ideal:2160}},audio:false})}
  catch(e){$('startmsg').textContent='Camera not available here ('+(e.name||'blocked')+'). Open this page directly in your phone browser, or use "Add photos" instead.';return}
- vid.srcObject=stream;await vid.play();keepAwake();show('live');raf=requestAnimationFrame(loop)}
+ vid.srcObject=stream;await vid.play();keepAwake();show('live');hist=[];lastA=null;if(getWorker())wk.postMessage({type:'reset'});raf=requestAnimationFrame(loop)}
 function camClose(){cancelAnimationFrame(raf);if(stream)stream.getTracks().forEach(t=>t.stop());stream=null}
-function loop(t){raf=requestAnimationFrame(loop);if(t-lastT<180||!vid.videoWidth||busy)return;lastT=t;
- const a=analyse(vid,false),W=a.W,Hh=a.Hh,cw=ov.clientWidth,ch=ov.clientHeight,d=devicePixelRatio||1;ov.width=cw*d;ov.height=ch*d;ox.setTransform(d,0,0,d,0,0);
- const s=Math.max(cw/W,ch/Hh),offx=(cw-W*s)/2,offy=(ch-Hh*s)/2,M=p=>[offx+p[0]*s,offy+p[1]*s];   // object-fit:cover
- ox.lineWidth=3;ox.strokeStyle='#3ddc84';for(const f of a.r.list||[]){ox.beginPath();f.o.forEach((p,i)=>{const q=M([p[0]*a.Gs.k,p[1]*a.Gs.k]);i?ox.lineTo(...q):ox.moveTo(...q)});ox.closePath();ox.stroke()}
- const was=cur;cur=a.ok?a.p:null;
- if(a.ok){const q=M([(a.obj[0]+.5)*W,(a.obj[1]+.5)*Hh]);ox.strokeStyle='#ffc53d';ox.beginPath();ox.arc(q[0],q[1],14,0,7);ox.moveTo(q[0]-22,q[1]);ox.lineTo(q[0]+22,q[1]);ox.moveTo(q[0],q[1]-22);ox.lineTo(q[0],q[1]+22);ox.stroke()}
- if(a.ok&&was&&Math.hypot(cur.C[0]-was.C[0],cur.C[1]-was.C[1],cur.C[2]-was.C[2])<.012*cur.dist)steady++;else steady=0;
- const tg=nextTarget();drawDome(tg);if(!a.ok){say(a.n?'Only '+a.n+' tag seen. Keep the whole sheet in view.':'Point the camera at the marker sheet. Keep the object on it.','bad');return}
- if(a.n<4){say('Only '+a.n+' of 6 tags visible. Step back or tilt so more show.','warn');return}
- if(Math.abs(a.obj[0])>.3||Math.abs(a.obj[1])>.3){say('Aim so the cross is near the middle of the screen.','warn');return}
- if(cur.el<15){say('Too low. Raise the phone a bit.','warn');return}
+function say2(t,l){if(t+l!==lastMsg){lastMsg=t+l;say(t,l)}}
+function draw(a){const cw=ov.clientWidth,ch=ov.clientHeight,d=devicePixelRatio||1;
+ if(ov.width!==Math.round(cw*d)||ov.height!==Math.round(ch*d)){ov.width=Math.round(cw*d);ov.height=Math.round(ch*d)}
+ ox.setTransform(d,0,0,d,0,0);ox.clearRect(0,0,cw,ch);if(!a)return;
+ const s=Math.max(cw/a.W,ch/a.Hh),offx=(cw-a.W*s)/2,offy=(ch-a.Hh*s)/2,M=p=>[offx+p[0]*s,offy+p[1]*s];   // object-fit:cover
+ ox.lineWidth=3;ox.strokeStyle='#3ddc84';for(const f of a.r.list||[]){ox.beginPath();f.o.forEach((p,i)=>{const q=M(p);i?ox.lineTo(...q):ox.moveTo(...q)});ox.closePath();ox.stroke()}
+ if(a.ok){const q=M([(a.obj[0]+.5)*a.W,(a.obj[1]+.5)*a.Hh]);ox.strokeStyle='#ffc53d';ox.beginPath();ox.arc(q[0],q[1],14,0,7);ox.moveTo(q[0]-22,q[1]);ox.lineTo(q[0]+22,q[1]);ox.moveTo(q[0],q[1]-22);ox.lineTo(q[0],q[1]+22);ox.stroke()}}
+function onResult(a,now){
+ lastA=a;draw(a);cur=a.ok?a.p:null;
+ hist.push({t:now,C:a.ok?a.p.C:null});while(hist.length&&now-hist[0].t>600)hist.shift();
+ let held=0; // how long the camera has stayed within HOLD_MOVE of where it is now
+ if(a.ok){let span=0;for(let i=hist.length-1;i>=0;i--){const h=hist[i];if(!h.C||Math.hypot(h.C[0]-cur.C[0],h.C[1]-cur.C[1],h.C[2]-cur.C[2])>HOLD_MOVE*cur.dist)break;span=now-h.t}held=span}
+ const tg=nextTarget(),key=(cur?Math.round(cur.az/4)+':'+Math.round(cur.el/4):'-')+'|'+tg+'|'+covered.size+'|'+ph.length;if(key!==domeKey){domeKey=key;drawDome(tg)}
+ if(!a.ok){say2(a.n?'Only '+a.n+' tag seen. Keep the whole sheet in view.':'Point the camera at the marker sheet. Keep the object on it.','bad');return}
+ if(a.n<4){say2('Only '+a.n+' of '+TAGS.length+' tags visible. Step back or tilt so more show.','warn');return}
+ if(Math.abs(a.obj[0])>.3||Math.abs(a.obj[1])>.3){say2('Aim so the cross is near the middle of the screen.','warn');return}
+ if(cur.el<15){say2('Too low. Raise the phone a bit.','warn');return}
  const here=cellOf(cur.az,cur.el),near=ph.reduce((m,p)=>Math.min(m,sep(p,cur)),999);
- if(tg<0){say('All angles covered. Tap Finish.','ok');return}
- if(covered.has(here)||near<8){say(guide(tg),'');return}
- if(!auto){say('New angle. Tap the shutter.','ok');return}
- if(steady>=2){say('Capturing…','ok');shoot()}else say('New angle. Hold still…','ok')}
+ if(tg<0){say2('All angles covered. Tap Finish.','ok');return}
+ if(covered.has(here)||near<8){say2(guide(tg),'');return}
+ if(!auto){say2('New angle. Tap the shutter.','ok');return}
+ if(held>=HOLD_MS){say2('Capturing…','ok');shoot()}else say2('New angle. Hold still…','ok')}
+async function liveOnce(src){const g=grab(src,CAP);let r;
+ if(getWorker())r=await ask({type:'live',buf:g.id.data.buffer,w:g.w,h:g.h,k:g.k},[g.id.data.buffer]);
+ else r=DET.liveFrame({g:DET.toGray(g.id.data,g.w,g.h),w:g.w,h:g.h,k:g.k},syncSt);
+ return fromRes(r,g.W,g.Hh)}
+async function pump(){if(inflight||busy||!stream||!vid.videoWidth)return;inflight=true;
+ try{const a=await liveOnce(vid);if(stream&&!busy)onResult(a,performance.now())}finally{inflight=false}}
+const syncSt={H:null};
+function loop(t){raf=requestAnimationFrame(loop);if(!vid.videoWidth)return;if(!wk&&t-lastT<160)return;lastT=t;pump()}
 
 /* ---------- zip + export ---------- */
 const CRC=(()=>{const t=new Uint32Array(256);for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
@@ -293,7 +372,7 @@ async function makeZip(files){const parts=[],cen=[];let off=0;const enc=new Text
  e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
  return new Blob([...parts,...cen,e.buffer],{type:'application/zip'})}
 function posesJson(){return JSON.stringify({format:'pcb-photo-measure-scan/1',units:'mm',
- sheet:{tags:TAGS.map(t=>({id:t.id,x:t.x,y:t.y,size:15})),dict:'DICT_4X4_50 ids 0-5',origin:'top-left of A4 sheet, x right, y down, z into the table',object_centre_mm:O},
+ sheet:{tags:TAGS.map(t=>({id:t.id,x:t.x,y:t.y,size:t.size||15})),dict:'DICT_4X4_50 ids 0-5',origin:'top-left of A4 sheet, x right, y down, z into the table',object_centre_mm:O},
  note:'cam_pos_mm and H are estimates from the marker sheet. f_px is a focal-length estimate (f_estimated=true when refined over several photos).',
  photos:ph.map(p=>({file:p.name,width:p.W,height:p.Hh,tags:p.n,fit_rms_mm:+p.rms.toFixed(3),cam_pos_mm:p.C.map(v=>+v.toFixed(2)),azimuth_deg:+p.az.toFixed(1),elevation_deg:+p.el.toFixed(1),distance_mm:+p.dist.toFixed(1),f_px:+p.f.toFixed(1),f_estimated:p.fEst,image_to_sheet_homography:p.H.map(v=>+v.toPrecision(9)),sharpness:+p.sharp.toFixed(2)}))},null,1)}
 function refit(){for(const p of ph){const q=poseFrom(p.H,p.W,p.Hh,true);Object.assign(p,{C:q.C,f:q.f,fEst:q.fEst,dist:q.dist,az:q.az,el:q.el,cell:cellOf(q.az,q.el)})}
@@ -313,9 +392,32 @@ $('files').onchange=async e=>{let ok=0,bad=0;$('startmsg').textContent='Checking
  ui();if(ph.length)finish();else $('startmsg').textContent='None of those photos showed the sheet clearly.'};
 $('share').onclick=()=>navigator.share({files:[new File([window.__zip],'scan.zip',{type:'application/zip'})],title:'3D scan photos'}).catch(()=>{});
 $('reset').onclick=()=>{if(confirm('Delete all photos and start again?')){ph.length=0;covered.clear();idbDo('clear');$('resume').hidden=true;show('start');ui()}};
+
+const ARUCO4="0100101011001101,1111000001100101,1100110011010010,0110011010111001,1010101101100001,1000011000110010,0110000111010001,0011101100001101,0000000100100101,0011000010101001,0000011001101110,1110111001011000,1111000101001000,1101010111110000,1101101101001110,1101100111000001,1011100110011010,1001100111111111,1001001110100001,1000100101010000,0111100101110100,0100111111010100,0011001100101010,0010001001111101,0000000110111000,0110101110001110,0101001100011011,0101101010101011,1101111011011100,1100101110010000,1011101111101010,1010100001001101,0110000100110000,0000111100110100,1111011101010001,1111011011010110,1110011110001010,1111101100000000,1111001000001001,1110001110100101,1110100011100111,1101010111010111,1100110101110011,1100011101001101,1101101100010111,1101000100010100,1101001011000000,1011010010011011,1010111111010001,1010111111101100".split(',');   // DICT_4X4_50 inner 4x4 bits, ids 0-49 (border is always black)
+const arucoBits=id=>{const q=ARUCO4[id];if(!q)return null;const b=[];for(let r=0;r<6;r++)for(let c=0;c<6;c++)b.push(r<1||r>4||c<1||c>4?1:+q[(r-1)*4+c-1]);return b};
+/* ---------- marker layout (JSON). Default = the six-tag A4 sheet. A denser sheet ships as layout.json next to this page
+   (or ?layout=URL):  {"sheet":{"w":210,"h":297},"centre":[105,137.5,0],
+     "tags":[{"id":"T1","x":20,"y":55,"size":15,"rows":["######","#.#..#","##.#.#","###..#","###.##","######"]}, ...]}
+   rows = the 6x6 cell pattern incl. the black border ('#' black). Tags need not all be 15 mm.
+   The marker-sheet generator's format also works: {"dictionary":"DICT_4X4_50","page_mm":[210,297],"object_area_mm":[x0,y0,x1,y1],
+     "tags":[{"id":0,"size_mm":22,"corners_mm":[[x,y,0],...TL,TR,BR,BL]}]} ---------- */
+function applyLayout(L){if(!L||!Array.isArray(L.tags)||!L.tags.length)return false;const T=[];
+ for(const t of L.tags){const id=String(t.id);let x=+t.x,y=+t.y,size=+(t.size||t.size_mm)||15;
+  if(Array.isArray(t.corners_mm)&&t.corners_mm.length===4){x=Math.min(...t.corners_mm.map(c=>c[0]));y=Math.min(...t.corners_mm.map(c=>c[1]))}
+  const rows=t.rows||ROWS[id];let b=null;
+  if(Array.isArray(t.bits)&&t.bits.length===36)b=t.bits.map(v=>v?1:0);else if(rows&&rows.length===6)b=rows.join('').split('').map(c=>c==='#'?1:0);
+  else if(/^\d+$/.test(id)&&(!L.dictionary||L.dictionary==='DICT_4X4_50'))b=arucoBits(+id);
+  if(!b||b.length!==36||!isFinite(x)||!isFinite(y))return false;T.push({id,x,y,size,b})}
+ TAGS.length=0;TAGS.push(...T);
+ const pg=L.page_mm||(L.sheet&&[L.sheet.w,L.sheet.h]);if(pg){SHEET.w=+pg[0]||210;SHEET.h=+pg[1]||297}
+ if(Array.isArray(L.centre)&&L.centre.length===3)L.centre.forEach((v,i)=>O[i]=+v);
+ else if(Array.isArray(L.object_area_mm)&&L.object_area_mm.length===4){O[0]=(L.object_area_mm[0]+L.object_area_mm[2])/2;O[1]=(L.object_area_mm[1]+L.object_area_mm[3])/2;O[2]=0}
+ dropWorker();return true}
+(async()=>{const q=new URLSearchParams(location.search).get('layout');
+ for(const u of[q,'layout.json'])if(u){try{const r=await fetch(u);if(r.ok&&applyLayout(await r.json()))break}catch(e){}}})();
 $('dome').width=$('dome').height=260;ui();
 if(!window.isSecureContext||!navigator.mediaDevices)$('startmsg').textContent='The camera needs the https page (the link from your start page). You can still add photos you already took.';
 (async()=>{const all=await idbDo('getAll');if(all&&all.length){$('resume').hidden=false;$('resume').textContent='Resume previous scan ('+all.length+' photos)';
  $('resume').onclick=()=>{all.forEach(r=>{ph.push(r);covered.add(r.cell)});$('resume').hidden=true;ui();camOpen()}}})();
-window.__t={analyse,poseFrom,sheetCanvas,inv,ap,homog,addBlob,ph,covered,CELLS,cellOf,fMap,sep,drawDome,exportZip,posesJson};
+window.__t={O,liveOnce,DET,applyLayout,analyseStill,getWorker,analyse,poseFrom,sheetCanvas,inv,ap,homog,addBlob,ph,covered,CELLS,cellOf,fMap,sep,drawDome,exportZip,posesJson};
 }</script></body></html>
