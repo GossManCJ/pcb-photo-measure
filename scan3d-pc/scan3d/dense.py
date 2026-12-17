@@ -73,6 +73,7 @@ def write_workspace(cams, root, log):
             cv2.imwrite(os.path.join(img_dir, name), cv2.remap(c["im"], m1, m2, cv2.INTER_LINEAR), [cv2.IMWRITE_JPEG_QUALITY, 97])
             q = quat(c["R"]); t = c["t"]
             f.write(f"{i+1} {q[0]:.9f} {q[1]:.9f} {q[2]:.9f} {q[3]:.9f} {t[0]:.6f} {t[1]:.6f} {t[2]:.6f} 1 {name}\n\n")
+    write_workspace.last_K = Kn
     return Kn
 
 
@@ -142,15 +143,29 @@ def run_dense(cams, ctx, outdir, log, work=None, mode="balanced"):
     root = work or os.path.join(outdir, "colmap_work"); shutil.rmtree(root, ignore_errors=True); os.makedirs(root)
     write_workspace(cams, root, log)
     dense = os.path.join(root, "dense")
-    sh(colmap, ["image_undistorter", "--image_path", "images", "--input_path", "sparse_manual", "--output_path", "dense", "--output_type", "COLMAP", "--max_image_size", str(size)], log, cwd=root)
-    nb = neighbours(cams, nsrc)
-    with open(os.path.join(dense, "stereo", "patch-match.cfg"), "w") as f:
-        for c, n in zip(cams, nb): f.write(c["file"] + "\n" + ", ".join(cams[j]["file"] for j in n) + "\n")
-    dd = [float(np.linalg.norm(c["C"] - recon_obj())) for c in cams]; dmin = max(20.0, min(dd) - 140); dmax = max(dd) + 140
-    log("Dense stereo on the GPU (the slow step, roughly 5 to 25 minutes)…")
-    sh(colmap, ["patch_match_stereo", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--PatchMatchStereo.geom_consistency", geom,
-                "--PatchMatchStereo.depth_min", f"{dmin:.1f}", "--PatchMatchStereo.depth_max", f"{dmax:.1f}", "--PatchMatchStereo.max_image_size", str(size),
-                "--PatchMatchStereo.window_radius", "9", "--PatchMatchStereo.filter_min_ncc", "0.1", "--PatchMatchStereo.cache_size", "6"], log, cwd=root)
+    sparse_in = "sparse_manual"; tri = False
+    try:                       # triangulate matches with the known poses: gives COLMAP real sparse points (auto source views + depth range)
+        log("Matching photos…")
+        Kn = write_workspace.last_K
+        sh(colmap, ["feature_extractor", "--database_path", "db.db", "--image_path", "images", "--ImageReader.single_camera", "1", "--ImageReader.camera_model", "PINHOLE",
+                    "--ImageReader.camera_params", f"{Kn[0,0]:.6f},{Kn[1,1]:.6f},{Kn[0,2]+.5:.6f},{Kn[1,2]+.5:.6f}"], log, cwd=root)
+        sh(colmap, ["exhaustive_matcher", "--database_path", "db.db"], log, cwd=root)
+        os.makedirs(os.path.join(root, "sparse_tri"), exist_ok=True)
+        sh(colmap, ["point_triangulator", "--database_path", "db.db", "--image_path", "images", "--input_path", "sparse_manual", "--output_path", "sparse_tri"], log, cwd=root)
+        sparse_in = "sparse_tri"; tri = True
+    except Exception as e:
+        log("  point triangulation failed, using explicit settings instead: " + str(e)[:200])
+    sh(colmap, ["image_undistorter", "--image_path", "images", "--input_path", sparse_in, "--output_path", "dense", "--output_type", "COLMAP", "--max_image_size", str(size)], log, cwd=root)
+    args = ["patch_match_stereo", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--PatchMatchStereo.geom_consistency", geom,
+            "--PatchMatchStereo.max_image_size", str(size), "--PatchMatchStereo.window_radius", "9", "--PatchMatchStereo.filter_min_ncc", "0.1", "--PatchMatchStereo.cache_size", "6"]
+    if not tri:
+        nb = neighbours(cams, nsrc)
+        with open(os.path.join(dense, "stereo", "patch-match.cfg"), "w") as f:
+            for c, n in zip(cams, nb): f.write(c["file"] + "\n" + ", ".join(cams[j]["file"] for j in n) + "\n")
+        dd = [float(np.linalg.norm(c["C"] - recon_obj())) for c in cams]
+        args += ["--PatchMatchStereo.depth_min", f"{max(20.0, min(dd) - 140):.1f}", "--PatchMatchStereo.depth_max", f"{max(dd) + 140:.1f}"]
+    log("Dense stereo on the GPU (the slow step, roughly 4 to 25 minutes)…")
+    sh(colmap, args, log, cwd=root)
     log("Fusing depth maps…")
     sh(colmap, ["stereo_fusion", "--workspace_path", "dense", "--workspace_format", "COLMAP", "--input_type", "geometric" if geom == "true" else "photometric", "--output_path", "dense/fused.ply",
                 "--StereoFusion.min_num_pixels", "2"], log, cwd=root)
